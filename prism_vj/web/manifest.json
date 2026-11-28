@@ -1,0 +1,10 @@
+{
+  "name": "PRISM VJ — Mobile Light Console",
+  "short_name": "PRISM VJ",
+  "description": "Mobile IP-streaming WLED & LedFx VJ lighting performance console for Radxa Zero 3W and Raspberry Pi 5",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090a0d",
+  "theme_color": "#090a0d"
+}

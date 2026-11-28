@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prism-vj"
+version = "2.0.0"
+description = "Mobile IP-streaming VJ lighting console for Radxa Zero 3W / Pi 5, WLED (Dig2Go, Dig-Next-2, custom), and LedFx"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "wsproto>=1.2.0",
+    "numpy>=1.26.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.7.0",
+    "pyyaml>=6.0.1",
+]
+
+[project.optional-dependencies]
+audio = ["sounddevice>=0.4.7"]
+network = ["zeroconf>=0.132.0", "python-osc>=1.8.3"]
+ledfx = ["ledfx>=2.0.100"]
+all = ["sounddevice>=0.4.7", "zeroconf>=0.132.0", "python-osc>=1.8.3"]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+prism-vj = "prism_vj.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["prism_vj*"]
+
+[tool.setuptools.package-data]
+prism_vj = ["web/*"]

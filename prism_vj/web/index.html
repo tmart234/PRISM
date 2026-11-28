@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090a0d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="PRISM VJ — Mobile IP-streaming WLED and LedFx lighting console for Radxa Zero 3W and Raspberry Pi 5." />
+  <title>PRISM VJ — Mobile Light Console</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Console Header -->
+    <header class="console-header">
+      <div class="brand-cluster">
+        <span class="status-led" id="wsStatusLed" title="WebSocket status"></span>
+        <h1>PRISM</h1>
+        <span class="brand-sub">VJ / DDP</span>
+      </div>
+
+      <div class="mode-switch" role="group" aria-label="Streaming engine mode">
+        <button class="mode-btn active" data-mode="native" id="modeNative">NATIVE</button>
+        <button class="mode-btn" data-mode="hybrid" id="modeHybrid">HYBRID</button>
+        <button class="mode-btn" data-mode="ledfx" id="modeLedfx">LEDFX</button>
+      </div>
+
+      <div class="header-actions">
+        <button class="chip-toggle" id="btnAutoVj" aria-pressed="true" title="Toggle Auto-VJ Conductor">
+          <span class="chip-dot"></span>
+          AUTO
+        </button>
+        <button class="chip-toggle" id="btnCinema" aria-pressed="false" title="Expand Stage Visualizer">
+          STAGE
+        </button>
+      </div>
+    </header>
+
+    <!-- Entrancing Live Spatial Stage Chamber -->
+    <section class="stage-chamber" id="stageChamber" aria-label="Live WLED spatial stage preview">
+      <canvas id="stageCanvas"></canvas>
+
+      <div class="stage-hud-top">
+        <div class="hud-readout">
+          <span class="hud-label">PROGRAM</span>
+          <span class="hud-value" id="hudProgram">Abyssal Aurora</span>
+        </div>
+        <div class="hud-center-meta">
+          <span class="state-tag" id="hudEnergyState">GROOVE</span>
+          <span class="hud-mono" id="hudPhrase">BAR 01/16</span>
+        </div>
+        <div class="hud-readout hud-right">
+          <span class="hud-label">TEMPO</span>
+          <span class="hud-value hud-mono"><span id="hudBpm">126.0</span> <small>BPM</small></span>
+        </div>
+      </div>
+
+      <div class="stage-hud-bottom">
+        <div class="hud-mini-group">
+          <span class="hud-mono" id="hudFps">60 FPS</span>
+          <span class="hud-sep">·</span>
+          <span class="hud-mono" id="hudNodes">5 NODES</span>
+          <span class="hud-sep">·</span>
+          <span class="hud-mono" id="hudAudioSrc">SYNTH</span>
+        </div>
+        <div class="hud-mini-group">
+          <span class="hud-cue-note" id="hudCueReason">Tracking live set</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Deck Panels -->
+    <main class="deck-main">
+      <!-- TAB 1: PERFORM -->
+      <section class="tab-panel active" id="panel-perform" data-tab="perform">
+        <div class="perform-grid">
+          <!-- Tactile 2D XY Expression Surface -->
+          <div class="surface-module xy-module">
+            <div class="module-head">
+              <span class="module-title">EXPRESSION PAD</span>
+              <span class="module-meta hud-mono" id="xyReadout">SPD 55% · RCT 72%</span>
+            </div>
+            <div class="xy-well" id="xyPad" role="slider" aria-label="Speed and Reactivity XY Pad" tabindex="0">
+              <canvas id="xyCanvas"></canvas>
+              <span class="xy-axis-label xy-top">REACTIVITY</span>
+              <span class="xy-axis-label xy-bottom">SPEED</span>
+            </div>
+          </div>
+
+          <!-- Right Column: Master Fader + Performance Pads -->
+          <div class="perform-controls">
+            <div class="surface-module master-module">
+              <div class="module-head">
+                <span class="module-title">MASTER INTENSITY</span>
+                <span class="module-meta hud-mono" id="valBrightness">92%</span>
+              </div>
+              <div class="fader-row">
+                <input type="range" id="sliderBrightness" class="tactile-slider" min="0" max="100" value="92" aria-label="Master brightness" />
+              </div>
+            </div>
+
+            <div class="surface-module pads-module">
+              <div class="module-head">
+                <span class="module-title">LIVE CUE PADS</span>
+                <span class="module-meta">HOLD / LATCH</span>
+              </div>
+              <div class="pads-grid">
+                <button class="perf-pad pad-drop" id="padDrop" data-pad="drop">
+                  <span class="pad-name">DROP HIT</span>
+                  <span class="pad-sub">FLASH + NEXT</span>
+                </button>
+                <button class="perf-pad pad-amber" id="padBlinder" data-pad="blinder">
+                  <span class="pad-name">BLINDER</span>
+                  <span class="pad-sub">HOLD WASH</span>
+                </button>
+                <button class="perf-pad pad-ice" id="padStrobe" data-pad="strobe">
+                  <span class="pad-name">STROBE</span>
+                  <span class="pad-sub">1/16 SYNC</span>
+                </button>
+                <button class="perf-pad" id="padFreeze" data-pad="freeze">
+                  <span class="pad-name">FREEZE</span>
+                  <span class="pad-sub">LATCH</span>
+                </button>
+                <button class="perf-pad pad-danger" id="padBlackout" data-pad="blackout">
+                  <span class="pad-name">BLACKOUT</span>
+                  <span class="pad-sub">KILL OUT</span>
+                </button>
+                <button class="perf-pad" id="padTap" data-pad="tap">
+                  <span class="pad-name">TAP BPM</span>
+                  <span class="pad-sub" id="tapBpmSub">126.0</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Quick Cue Strips -->
+        <div class="surface-module strip-module">
+          <div class="module-head">
+            <span class="module-title">PROGRAMS</span>
+            <span class="module-meta">SPATIAL DDP</span>
+          </div>
+          <div class="cue-rail" id="quickPrograms"></div>
+        </div>
+
+        <div class="surface-module strip-module">
+          <div class="module-head">
+            <span class="module-title">PALETTES</span>
+            <span class="module-meta">SMOOTH CROSSFADE</span>
+          </div>
+          <div class="palette-rail" id="quickPalettes"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: SCENES & LEDFX -->
+      <section class="tab-panel" id="panel-scenes" data-tab="scenes">
+        <div class="two-col-grid">
+          <!-- Sculpting Parameters -->
+          <div class="surface-module">
+            <div class="module-head">
+              <span class="module-title">LIGHT SCULPTING</span>
+              <button class="mini-btn" id="btnSymmetry" aria-pressed="true">SYMMETRY: ON</button>
+            </div>
+            <div class="fader-stack">
+              <label class="fader-item">
+                <div class="fader-top"><span>Motion Speed</span><span class="hud-mono" id="valSpeed">55%</span></div>
+                <input type="range" id="sliderSpeed" class="tactile-slider" min="0" max="100" value="55" />
+              </label>
+              <label class="fader-item">
+                <div class="fader-top"><span>Audio Reactivity</span><span class="hud-mono" id="valReactivity">72%</span></div>
+                <input type="range" id="sliderReactivity" class="tactile-slider" min="0" max="100" value="72" />
+              </label>
+              <label class="fader-item">
+                <div class="fader-top"><span>Liquid Trail</span><span class="hud-mono" id="valTrail">45%</span></div>
+                <input type="range" id="sliderTrail" class="tactile-slider" min="0" max="88" value="45" />
+              </label>
+              <label class="fader-item">
+                <div class="fader-top"><span>LED Gamma Depth</span><span class="hud-mono" id="valGamma">1.9</span></div>
+                <input type="range" id="sliderGamma" class="tactile-slider" min="10" max="28" value="19" />
+              </label>
+              <label class="fader-item">
+                <div class="fader-top"><span>Auto-VJ Tempo Evolution</span><span class="hud-mono" id="valAggression">55%</span></div>
+                <input type="range" id="sliderAggression" class="tactile-slider" min="0" max="100" value="55" />
+              </label>
+            </div>
+          </div>
+
+          <!-- LedFx Live Integration Deck -->
+          <div class="surface-module">
+            <div class="module-head">
+              <span class="module-title">LEDFX INTEGRATION</span>
+              <span class="conn-badge" id="ledfxStatusBadge">OFFLINE</span>
+            </div>
+
+            <div class="inline-form">
+              <input type="url" id="inputLedfxUrl" class="text-input hud-mono" value="http://127.0.0.1:8888" placeholder="http://127.0.0.1:8888" aria-label="LedFx Base URL" />
+              <button class="action-btn" id="btnLedfxConnect">CONNECT</button>
+            </div>
+
+            <div class="action-row">
+              <button class="action-btn" id="btnLedfxDiscover">SCAN WLED IN LEDFX</button>
+              <button class="action-btn" id="btnLedfxSync">SYNC RIG → LEDFX</button>
+              <button class="action-btn accent-btn" id="btnLedfxPack">PUSH VJ SCENE PACK</button>
+            </div>
+
+            <div class="action-row">
+              <button class="mini-btn" id="btnLedfxFlashWarm">ONESHOT TUNGSTEN</button>
+              <button class="mini-btn" id="btnLedfxFlashCyan">ONESHOT CYAN</button>
+              <button class="mini-btn" id="btnLedfxRefresh">REFRESH</button>
+            </div>
+
+            <div class="sub-section">
+              <div class="sub-head">
+                <span>LEDFX SCENES</span>
+                <span class="hud-mono" id="ledfxVirtualCount">0 VIRTUALS</span>
+              </div>
+              <div class="ledfx-scenes-grid" id="ledfxScenesGrid">
+                <p class="empty-note">Connect to LedFx on port 8888 to launch scenes or deploy the PRISM VJ Scene Pack.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Full Program Library -->
+        <div class="surface-module">
+          <div class="module-head">
+            <span class="module-title">GENERATIVE PROGRAM LIBRARY</span>
+            <span class="module-meta">8 SPATIAL ENGINES</span>
+          </div>
+          <div class="program-cards" id="programLibrary"></div>
+        </div>
+      </section>
+
+      <!-- TAB 3: RIG (WLED & AUDIO) -->
+      <section class="tab-panel" id="panel-rig" data-tab="rig">
+        <div class="two-col-grid">
+          <!-- WLED IP Nodes Manager -->
+          <div class="surface-module">
+            <div class="module-head">
+              <span class="module-title">WLED IP FIXTURES (DDP 4048)</span>
+              <button class="action-btn accent-btn" id="btnDiscoverWled">AUTO-DISCOVER</button>
+            </div>
+
+            <div class="inline-form">
+              <input type="text" id="inputProbeIp" class="text-input hud-mono" placeholder="Probe WLED IP (e.g. 192.168.4.21)" aria-label="WLED IP address" />
+              <button class="action-btn" id="btnProbeWled">PROBE &amp; ADD</button>
+            </div>
+
+            <div class="fixture-list" id="fixtureList"></div>
+
+            <details class="add-fixture-drawer">
+              <summary>+ Add Manual WLED Node (Dig2Go / Dig-Next-2 / Custom)</summary>
+              <form id="formAddFixture" class="fixture-form">
+                <div class="form-grid">
+                  <label><span>Name</span><input type="text" name="name" required placeholder="Stage Totem" class="text-input" /></label>
+                  <label><span>IP Address</span><input type="text" name="host" required placeholder="192.168.4.30" class="text-input hud-mono" /></label>
+                  <label><span>LED Count</span><input type="number" name="led_count" value="144" min="1" max="2048" class="text-input hud-mono" /></label>
+                  <label>
+                    <span>Hardware</span>
+                    <select name="hardware" class="text-input">
+                      <option value="dig2go">QuinLED Dig2Go (USB-C 5V)</option>
+                      <option value="dig-next-2">QuinLED Dig-Next-2 (5-48V)</option>
+                      <option value="dig-quad">QuinLED Dig-Quad</option>
+                      <option value="dig-uno">QuinLED Dig-Uno</option>
+                      <option value="custom">Custom ESP32 WLED</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Shape</span>
+                    <select name="shape" class="text-input">
+                      <option value="bar">Horizontal Bar</option>
+                      <option value="column">Vertical Wing / Column</option>
+                      <option value="arc">Overhead Arch</option>
+                      <option value="ring">Ring / Halo</option>
+                      <option value="strip">Strip</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Stage Role</span>
+                    <select name="role" class="text-input">
+                      <option value="center">Center</option>
+                      <option value="left">Left</option>
+                      <option value="right">Right</option>
+                      <option value="halo">Halo</option>
+                      <option value="overhead">Overhead</option>
+                      <option value="accent">Accent</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="form-footer">
+                  <label class="checkbox-label"><input type="checkbox" name="simulated" /> Simulated Preview Only</label>
+                  <button type="submit" class="action-btn accent-btn">SAVE FIXTURE</button>
+                </div>
+              </form>
+            </details>
+          </div>
+
+          <!-- Audio & Network Column -->
+          <div class="rig-side-stack">
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">AUDIO ENGINE</span>
+                <span class="hud-mono" id="audioSourceBadge">DEMO SYNTH</span>
+              </div>
+
+              <div class="segmented-row" role="group" aria-label="Audio input source">
+                <button class="seg-btn active" data-audio-src="demo" id="srcDemo">CLUB SYNTH</button>
+                <button class="seg-btn" data-audio-src="live" id="srcLive">SBC MIC / LINE</button>
+                <button class="seg-btn" data-audio-src="browser" id="srcBrowser">PHONE MIC</button>
+              </div>
+
+              <div class="audio-subpanel" id="demoGroovePanel">
+                <span class="field-label">GROOVE STYLE</span>
+                <div class="groove-grid" id="demoGrooveGrid"></div>
+              </div>
+
+              <div class="audio-subpanel hidden" id="liveDevicePanel">
+                <span class="field-label">RADXA / PI AUDIO INPUT DEVICE</span>
+                <select id="selectAudioDevice" class="text-input"></select>
+                <p class="empty-note" id="liveAudioNote"></p>
+              </div>
+
+              <div class="audio-subpanel hidden" id="browserMicPanel">
+                <button class="action-btn accent-btn" id="btnTogglePhoneMic">START PHONE MIC STREAM</button>
+                <p class="empty-note" id="phoneMicNote">Streams live 32-band FFT from this device's mic to PRISM over WebSocket.</p>
+              </div>
+
+              <!-- Live 4-Band Energy Meters -->
+              <div class="meters-grid">
+                <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterSub"></div></div><span>SUB</span></div>
+                <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterBass"></div></div><span>BASS</span></div>
+                <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterMid"></div></div><span>MID</span></div>
+                <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterHigh"></div></div><span>HIGH</span></div>
+              </div>
+
+              <div class="fader-stack compact-stack">
+                <label class="fader-item">
+                  <div class="fader-top"><span>Input Gain</span><span class="hud-mono" id="valGain">1.0x</span></div>
+                  <input type="range" id="sliderGain" class="tactile-slider" min="20" max="300" value="100" />
+                </label>
+                <label class="fader-item">
+                  <div class="fader-top"><span>Noise Floor</span><span class="hud-mono" id="valNoise">3%</span></div>
+                  <input type="range" id="sliderNoise" class="tactile-slider" min="0" max="25" value="3" />
+                </label>
+              </div>
+            </div>
+
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">MOBILE AP &amp; TOUCHOSC</span>
+                <span class="conn-badge" id="oscBadge">UDP 8000</span>
+              </div>
+              <dl class="kv-list">
+                <div><dt>Hotspot SSID</dt><dd class="hud-mono" id="infoSsid">PRISM-VJ</dd></div>
+                <div><dt>Gateway IP</dt><dd class="hud-mono" id="infoGateway">192.168.4.1</dd></div>
+                <div><dt>OSC Endpoint</dt><dd class="hud-mono" id="infoOsc">udp://0.0.0.0:8000</dd></div>
+                <div><dt>Last OSC</dt><dd class="hud-mono" id="infoLastOsc">—</dd></div>
+              </dl>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Toast feedback bar -->
+    <div class="toast-banner" id="toastBanner" role="status" aria-live="polite"></div>
+
+    <!-- Bottom Mobile Navigation Bar -->
+    <nav class="bottom-nav" aria-label="Console sections">
+      <button class="nav-btn active" data-nav="perform" id="navPerform">
+        <span class="nav-dot"></span>
+        <span>PERFORM</span>
+      </button>
+      <button class="nav-btn" data-nav="scenes" id="navScenes">
+        <span class="nav-dot"></span>
+        <span>SCENES &amp; LEDFX</span>
+      </button>
+      <button class="nav-btn" data-nav="rig" id="navRig">
+        <span class="nav-dot"></span>
+        <span>RIG &amp; AUDIO</span>
+      </button>
+    </nav>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

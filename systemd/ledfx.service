@@ -1,0 +1,16 @@
+[Unit]
+Description=LedFx Headless Audio-Reactive LED Engine
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__HOME__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__INSTALL_DIR__/.venv/bin/ledfx --no-tray --port 8888
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

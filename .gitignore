@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# Runtime / Local user rig config (keep rig.example.yaml tracked)
+config/rig.yaml
+*.log
+
+# Tests & editors
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+.vscode/
+.idea/

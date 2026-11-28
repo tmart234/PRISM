@@ -1,0 +1,16 @@
+[Unit]
+Description=PRISM VJ — Mobile IP-Streaming WLED & LedFx Visual Console
+After=network-online.target sound.target ledfx.service
+Wants=network-online.target ledfx.service
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__INSTALL_DIR__
+Environment=PYTHONUNBUFFERED=1
+ExecStart=__INSTALL_DIR__/.venv/bin/prism-vj --config __INSTALL_DIR__/config/rig.yaml
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
