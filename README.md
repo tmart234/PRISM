@@ -58,6 +58,26 @@ Open **`http://localhost:8080`** (or `http://<radxa-ip>:8080` from your phone).
 
 ## Deploying on a Radxa Zero 3W or Raspberry Pi 5
 
+### 0. Headless SD Card Setup (Radxa Zero 3W)
+
+PRISM VJ and LedFx 2.x require **Python 3.11+**, so flash the official **Radxa OS Debian 12 Bookworm (`rsdk-b1` or newer)** image rather than the legacy Bullseye (`b6`) CLI build:
+
+1. Flash `radxa-zero3_bookworm_kde_b1.output_512.img.xz` to your microSD card.
+2. Mount partition 1 (the 16 MB FAT `/config` partition) and add these lines to `before.txt` right before `remove_packages`:
+   ```text
+   update_hostname prism-vj
+   disable_service gdm3
+   disable_service display-manager
+   enable_service ssh
+   connect_wi-fi YOUR_SSID YOUR_PASSWORD
+   ```
+   *(Note: Radxa's `before.txt` parser splits on spaces, so SSID/password cannot contain spaces. `before.txt` is automatically deleted after first boot.)*
+3. Boot the board (first boot takes ~60–90s to expand the filesystem), SSH in as `radxa@prism-vj.local` (default password `radxa`), and lock in headless mode + optional USB-C OTG Ethernet:
+   ```bash
+   sudo systemctl set-default multi-user.target
+   sudo systemctl enable --now radxa-ncm@fcc00000.usb.service
+   ```
+
 ### 1. Install PRISM VJ + LedFx + Systemd Services
 
 ```bash

@@ -39,12 +39,16 @@ echo "--> Installing system audio, networking, and build dependencies..."
 sudo apt-get update
 sudo apt-get install -y \
   python3 python3-venv python3-pip python3-dev \
-  portaudio19-dev libasound2-dev libatlas-base-dev \
+  build-essential cmake pkg-config \
+  portaudio19-dev libasound2-dev libopenblas-dev \
+  libsamplerate0-dev libfftw3-dev libjpeg-dev zlib1g-dev \
   avahi-daemon avahi-utils iw wireless-tools
+# libatlas-base-dev was removed in Debian Trixie; install if available on Bookworm
+sudo apt-get install -y libatlas-base-dev 2>/dev/null || true
 
 echo "--> Creating Python virtual environment at ${REPO_DIR}/.venv..."
 python3 -m venv "${REPO_DIR}/.venv"
-"${REPO_DIR}/.venv/bin/pip" install --upgrade pip wheel
+"${REPO_DIR}/.venv/bin/pip" install --upgrade pip wheel setuptools
 
 echo "--> Installing PRISM VJ (with audio, mDNS, and OSC extras)..."
 "${REPO_DIR}/.venv/bin/pip" install -e "${REPO_DIR}[all]"
