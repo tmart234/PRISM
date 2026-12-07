@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from .config import FixtureConfig, HardwareKind
+from .config import FixtureConfig, HardwareKind, infer_hardware_kind
 
 logger = logging.getLogger(__name__)
 
@@ -35,24 +35,6 @@ class DiscoveredWLED:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
-
-
-def infer_hardware_kind(name: str, led_count: int, bus_count: int = 1) -> HardwareKind:
-    """Heuristically identify QuinLED Dig2Go, Dig-Next-2, Dig-Quad, Dig-Octa, Dig-Uno, or custom WLED."""
-    lower = name.lower()
-    if "dig2go" in lower or "dig-2go" in lower or "dig_2go" in lower:
-        return "dig2go"
-    if "octa" in lower or bus_count >= 8:
-        return "dig-octa"
-    if "next" in lower or "dig-2-next" in lower or "dignext" in lower or "dig-next" in lower:
-        return "dig-next-2"
-    if "quad" in lower or bus_count >= 4:
-        return "dig-quad"
-    if "uno" in lower:
-        return "dig-uno"
-    if bus_count == 2 and led_count >= 200:
-        return "dig-next-2"
-    return "custom"
 
 
 def slugify_id(name: str, fallback: str = "wled-node") -> str:

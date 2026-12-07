@@ -34,34 +34,18 @@ from .config import (
     HardwareKind,
     PixelFormat,
     ProtocolKind,
+    infer_hardware_kind,
+    pixel_format_bpp,
 )
 from .effects import blend_rgb
 from .wled import slugify_id
 
 
 def _infer_hardware(name: str, description: str, led_count: int) -> HardwareKind:
-    text = f"{name} {description}".lower()
-    if "dig2go" in text or "dig-2-go" in text:
-        return "dig2go"
-    if "dig-next" in text or "dignext" in text:
-        return "dig-next-2"
-    if "dig-octa" in text or "digocta" in text:
-        return "dig-octa"
-    if "dig-quad" in text or "digquad" in text:
-        return "dig-quad"
-    if "dig-uno" in text or "diguno" in text:
-        return "dig-uno"
-    if led_count <= 160:
-        return "dig2go"
-    if led_count <= 400:
-        return "dig-next-2"
-    if led_count <= 800:
-        return "dig-quad"
-    return "dig-octa" if led_count <= 2400 else "custom"
+    return infer_hardware_kind(name, led_count=led_count, description=description, fallback_by_leds=True)
 
 
-def _bytes_per_pixel(pixel_format: str) -> int:
-    return 4 if pixel_format in ("rgbw", "grbw") else 3
+_bytes_per_pixel = pixel_format_bpp
 
 
 def _float_attr(elem: ET.Element, key: str, default: float = 0.0) -> float:
@@ -1274,6 +1258,8 @@ class FseqPlayer:
         self.opacity: float = 1.0
         self.blend_mode: BlendMode = "normal"
         self.position_sec: float = 0.0
+        self._ch_cache_key: tuple[Any, ...] | None = None
+        self._ch_cache_map: dict[str, tuple[int, int]] = {}
 
     def list_sequences(self) -> list[dict[str, Any]]:
         return [s.to_dict() for s in self._sequences.values()]
@@ -1412,22 +1398,43 @@ class FseqPlayer:
             return rendered_frames
 
         frame_idx = self.current_frame_index()
-        ch_starts = compute_fixture_channel_starts(controllers, fixtures)
+        cache_key = (
+            tuple((c.id, c.led_count, c.pixel_format) for c in controllers),
+            tuple((f.id, f.controller_id, f.start_pixel, f.led_count, f.xlights_start_channel, f.pixel_format) for f in fixtures),
+        )
+        if cache_key != self._ch_cache_key:
+            self._ch_cache_map = compute_fixture_channel_starts(controllers, fixtures)
+            self._ch_cache_key = cache_key
+        ch_starts = self._ch_cache_map
+
         out: dict[str, np.ndarray] = dict(rendered_frames)
         scale_bright = 0.0 if blackout else float(np.clip(brightness, 0.0, 1.0))
+        direct_replace = self.blend_mode == "normal" and self.opacity >= 0.999
 
         for fx in fixtures:
             if not fx.enabled:
                 continue
             start_1b, bpp = ch_starts[fx.id]
             fseq_rgb = seq.sample_fixture_rgb(frame_idx, start_1b - 1, fx.led_count, bytes_per_pixel=bpp)
-            fseq_f = fseq_rgb.astype(np.float32) * scale_bright
+            if blackout:
+                fseq_u8 = np.zeros_like(fseq_rgb)
+                if direct_replace or fx.id not in out:
+                    out[fx.id] = fseq_u8
+                else:
+                    out[fx.id] = np.clip(
+                        blend_rgb(out[fx.id].astype(np.float32), fseq_u8.astype(np.float32), self.blend_mode, self.opacity),
+                        0.0,
+                        255.0,
+                    ).astype(np.uint8)
+                continue
 
-            base_u8 = out.get(fx.id)
-            if base_u8 is None or (self.blend_mode == "normal" and self.opacity >= 0.999):
-                out[fx.id] = np.clip(fseq_f, 0.0, 255.0).astype(np.uint8)
+            if direct_replace and scale_bright >= 0.999:
+                out[fx.id] = fseq_rgb
+            elif direct_replace or fx.id not in out:
+                out[fx.id] = np.clip(fseq_rgb.astype(np.float32) * scale_bright, 0.0, 255.0).astype(np.uint8)
             else:
-                mixed = blend_rgb(base_u8.astype(np.float32), fseq_f, self.blend_mode, self.opacity)
+                fseq_f = fseq_rgb.astype(np.float32) * scale_bright
+                mixed = blend_rgb(out[fx.id].astype(np.float32), fseq_f, self.blend_mode, self.opacity)
                 out[fx.id] = np.clip(mixed, 0.0, 255.0).astype(np.uint8)
         return out
 

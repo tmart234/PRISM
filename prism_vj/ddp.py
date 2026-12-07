@@ -145,12 +145,15 @@ class FixtureStreamStats:
         }
 
 
-class DDPSender:
-    """High-throughput non-blocking UDP DDP broadcaster for multiple WLED / QuinLED nodes."""
+class UdpSenderBase:
+    """Shared non-blocking UDP socket lifecycle & per-target stream statistics."""
+
+    protocol_name: str = "udp"
+    enable_broadcast: bool = False
+    multicast_ttl: int | None = None
 
     def __init__(self) -> None:
         self._sock: socket.socket | None = None
-        self._sequences: dict[str, int] = {}
         self._stats: dict[str, FixtureStreamStats] = {}
         self._open_socket()
 
@@ -159,9 +162,35 @@ class DDPSender:
         sock.setblocking(False)
         try:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262_144)
+            if self.enable_broadcast:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if self.multicast_ttl is not None:
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, self.multicast_ttl)
         except OSError:
             pass
         self._sock = sock
+
+    def get_stats(self, target_id: str) -> dict[str, object]:
+        stats = self._stats.get(target_id)
+        return stats.to_dict() if stats else FixtureStreamStats(protocol=self.protocol_name).to_dict()
+
+    def close(self) -> None:
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except OSError:
+                pass
+            self._sock = None
+
+
+class DDPSender(UdpSenderBase):
+    """High-throughput non-blocking UDP DDP broadcaster for multiple WLED / QuinLED nodes."""
+
+    protocol_name = "ddp"
+
+    def __init__(self) -> None:
+        self._sequences: dict[str, int] = {}
+        super().__init__()
 
     def _next_sequence(self, key: str) -> int:
         seq = self._sequences.get(key, 0) + 1
@@ -263,15 +292,3 @@ class DDPSender:
             port=port,
             destination_id=destination_id,
         )
-
-    def get_stats(self, fixture_id: str) -> dict[str, object]:
-        stats = self._stats.get(fixture_id)
-        return stats.to_dict() if stats else FixtureStreamStats(protocol="ddp").to_dict()
-
-    def close(self) -> None:
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-            self._sock = None

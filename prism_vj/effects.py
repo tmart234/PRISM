@@ -123,29 +123,49 @@ PROGRAMS: tuple[ProgramSpec, ...] = (
 PROGRAM_MAP: dict[str, ProgramSpec] = {p.id: p for p in PROGRAMS}
 
 
+_INV_255 = np.float32(1.0 / 255.0)
+_WARM_WHITE = np.array([255.0, 238.0, 208.0], dtype=np.float32)
+_TUNGSTEN = np.array([255.0, 214.0, 146.0], dtype=np.float32)
+_STROBE_WHITE = np.array([245.0, 250.0, 255.0], dtype=np.float32)
+
+
 def blend_rgb(base: np.ndarray, top: np.ndarray, mode: BlendMode, opacity: float) -> np.ndarray:
     """Composite two `(N, 3)` float32 RGB buffers (0..255) using ELM-style blend modes."""
-    op = float(np.clip(opacity, 0.0, 1.0))
+    op = 1.0 if opacity >= 1.0 else (0.0 if opacity <= 0.0 else float(opacity))
     if op <= 1e-4:
         return base
 
     if mode == "add":
-        return np.clip(base + top * op, 0.0, 255.0)
+        res = base + top * op
+        res.clip(0.0, 255.0, out=res)
+        return res
     if mode == "screen":
-        b = base / 255.0
-        t = (top * op) / 255.0
-        return np.clip((1.0 - (1.0 - b) * (1.0 - t)) * 255.0, 0.0, 255.0)
+        b = base * _INV_255
+        t = top * (op * _INV_255)
+        res = (1.0 - (1.0 - b) * (1.0 - t)) * 255.0
+        res.clip(0.0, 255.0, out=res)
+        return res
     if mode == "multiply":
-        mul = (base * (top / 255.0))
-        return np.clip(base * (1.0 - op) + mul * op, 0.0, 255.0)
+        mul = base * (top * _INV_255)
+        res = base * (1.0 - op) + mul * op
+        res.clip(0.0, 255.0, out=res)
+        return res
     if mode == "max":
         return np.maximum(base, top * op)
     if mode == "mask":
         # Luminance of `top` gates `base` (great for rhythmic architectural shutters & zone stencils!)
-        luma = np.clip(np.mean(top, axis=1, keepdims=True) / 255.0, 0.0, 1.0)
-        return np.clip(base * ((1.0 - op) + op * luma), 0.0, 255.0)
+        luma = (top.mean(axis=1, keepdims=True) * _INV_255).clip(0.0, 1.0)
+        res = base * ((1.0 - op) + op * luma)
+        res.clip(0.0, 255.0, out=res)
+        return res
     # normal alpha blend
-    return np.clip(base * (1.0 - op) + top * op, 0.0, 255.0)
+    if op >= 0.9999:
+        res = top.copy()
+        res.clip(0.0, 255.0, out=res)
+        return res
+    res = base * (1.0 - op) + top * op
+    res.clip(0.0, 255.0, out=res)
+    return res
 
 
 def _apply_hue_shift(rgb: np.ndarray, degrees: float) -> np.ndarray:
@@ -165,7 +185,31 @@ def _apply_hue_shift(rgb: np.ndarray, degrees: float) -> np.ndarray:
         ],
         dtype=np.float32,
     )
-    return np.clip(rgb @ m.T, 0.0, 255.0)
+    res = rgb @ m.T
+    res.clip(0.0, 255.0, out=res)
+    return res
+
+
+@dataclass
+class _StageBatch:
+    """Contiguous flat-array projection of all (or zone-filtered) stage LEDs for 1-pass NumPy rendering."""
+
+    total_leds: int
+    u: np.ndarray
+    d: np.ndarray
+    x: np.ndarray
+    abs_x: np.ndarray
+    y: np.ndarray
+    z: np.ndarray
+    r: np.ndarray
+    r3d: np.ndarray
+    theta: np.ndarray
+    fixture_index: np.ndarray
+    stage_h: np.ndarray
+    slices: list[tuple[str, int, int]]
+    fixture_zones: list[tuple[int, int, frozenset[str]]]
+    indices: np.ndarray | None = None  # non-None when this batch is a zone subset of the full stage
+    is_all: bool = True
 
 
 @dataclass
@@ -192,7 +236,7 @@ class PerformanceState:
 
 
 class VisualRenderer:
-    """High-FPS ELM multi-layer 2D/3D spatial renderer with trails, crossfades, shaders, & live FX."""
+    """High-FPS ELM multi-layer 2D/3D batched flat-stage renderer with trails, crossfades, shaders, & live FX."""
 
     def __init__(
         self,
@@ -207,10 +251,18 @@ class VisualRenderer:
         self.gray_mapper = GrayCodeMapper()
 
         self._geoms: dict[str, FixtureGeometry] = {}
-        self._trails: dict[str, np.ndarray] = {}
+        self._batch: _StageBatch | None = None
+        self._zone_cache: dict[tuple[str, ...], _StageBatch | None] = {}
+        self._trail_buf: np.ndarray = np.zeros((0, 3), dtype=np.float32)
+        self._comp_buf: np.ndarray = np.zeros((0, 3), dtype=np.float32)
+        self._gamma_lut_key: tuple[float, float] | None = None
+        self._gamma_lut: np.ndarray = np.zeros(1024, dtype=np.uint8)
+        self._gamma_lin: np.ndarray = np.linspace(0.0, 1.0, 1024, dtype=np.float32)
+
         self._frozen_frames: dict[str, np.ndarray] = {}
         self._layer_palettes: dict[str, PaletteBlender] = {}
-        self._layers: list[LayerConfig] = list(layers) if layers else default_layers()
+        # Share the canonical layer list directly when passed in by PrismEngine
+        self._layers: list[LayerConfig] = layers if layers is not None else default_layers()
         self._sync_base_layer_from_state()
 
         self._prev_program: str = self.state.program
@@ -235,10 +287,20 @@ class VisualRenderer:
         return self._layers
 
     def set_layers(self, layers: list[LayerConfig]) -> None:
-        self._layers = list(layers) if layers else default_layers()
+        self._layers = layers if layers else default_layers()
         # Keep master program synced with layer 0 if layer 0 is a program layer
         if self._layers and self._layers[0].source_type == "program" and self._layers[0].program in PROGRAM_MAP:
             self.state.program = self._layers[0].program
+
+    def set_layer_opacity_fast(self, layer_id: str, opacity: float) -> bool:
+        """Zero-allocation hot-loop opacity setter for 60 Hz Auto-VJ steering (skips Pydantic)."""
+        clamped = 1.0 if opacity >= 1.0 else (0.0 if opacity <= 0.0 else float(opacity))
+        for layer in self._layers:
+            if layer.id == layer_id:
+                if abs(layer.opacity - clamped) > 1e-4:
+                    layer.opacity = clamped
+                return True
+        return False
 
     def update_layer(self, layer_id: str, patch: dict[str, Any]) -> LayerConfig | None:
         for idx, layer in enumerate(self._layers):
@@ -258,11 +320,116 @@ class VisualRenderer:
 
     def set_fixtures(self, fixtures: list[FixtureConfig]) -> None:
         new_geoms: dict[str, FixtureGeometry] = {}
+        slices: list[tuple[str, int, int]] = []
+        fixture_zones: list[tuple[int, int, frozenset[str]]] = []
+        cursor = 0
+
         for idx, fx in enumerate(fixtures):
-            new_geoms[fx.id] = build_fixture_geometry(fx, idx)
-            if fx.id not in self._trails or self._trails[fx.id].shape != (fx.led_count, 3):
-                self._trails[fx.id] = np.zeros((fx.led_count, 3), dtype=np.float32)
+            g = build_fixture_geometry(fx, idx)
+            new_geoms[fx.id] = g
+            end = cursor + g.led_count
+            slices.append((fx.id, cursor, end))
+            fixture_zones.append((cursor, end, frozenset(g.zones)))
+            cursor = end
+
         self._geoms = new_geoms
+        self._zone_cache.clear()
+        self.media.clear_geometry_cache()
+
+        if cursor == 0:
+            self._batch = None
+            self._trail_buf = np.zeros((0, 3), dtype=np.float32)
+            self._comp_buf = np.zeros((0, 3), dtype=np.float32)
+            return
+
+        geoms_list = list(new_geoms.values())
+        x = np.concatenate([g.x for g in geoms_list]).astype(np.float32, copy=False)
+        y = np.concatenate([g.y for g in geoms_list]).astype(np.float32, copy=False)
+        self._batch = _StageBatch(
+            total_leds=cursor,
+            u=np.concatenate([g.u for g in geoms_list]).astype(np.float32, copy=False),
+            d=np.concatenate([g.d for g in geoms_list]).astype(np.float32, copy=False),
+            x=x,
+            abs_x=np.abs(x),
+            y=y,
+            z=np.concatenate([g.z for g in geoms_list]).astype(np.float32, copy=False),
+            r=np.concatenate([g.r for g in geoms_list]).astype(np.float32, copy=False),
+            r3d=np.concatenate([g.r3d for g in geoms_list]).astype(np.float32, copy=False),
+            theta=np.concatenate([g.theta for g in geoms_list]).astype(np.float32, copy=False),
+            fixture_index=np.concatenate(
+                [np.full(g.led_count, float(g.fixture_index), dtype=np.float32) for g in geoms_list]
+            ),
+            stage_h=((y + 0.75) * (1.0 / 1.55)).clip(0.0, 1.0),
+            slices=slices,
+            fixture_zones=fixture_zones,
+            indices=None,
+            is_all=True,
+        )
+        if self._trail_buf.shape != (cursor, 3):
+            self._trail_buf = np.zeros((cursor, 3), dtype=np.float32)
+        if self._comp_buf.shape != (cursor, 3):
+            self._comp_buf = np.zeros((cursor, 3), dtype=np.float32)
+
+    def _get_zone_batch(self, layer_zones: list[str]) -> _StageBatch | None:
+        """Return the full stage batch or a cached compact sub-batch for only LEDs matching `layer_zones`."""
+        batch = self._batch
+        if batch is None:
+            return None
+        if not layer_zones or "all" in layer_zones:
+            return batch
+
+        key = tuple(sorted({z.strip().lower() for z in layer_zones if z}))
+        if not key or "all" in key:
+            return batch
+        if key in self._zone_cache:
+            return self._zone_cache[key]
+
+        want = set(key)
+        ranges: list[np.ndarray] = []
+        matched_count = 0
+        for s, e, fz in batch.fixture_zones:
+            if any(z in want for z in fz):
+                ranges.append(np.arange(s, e, dtype=np.int32))
+                matched_count += e - s
+
+        if matched_count == 0:
+            self._zone_cache[key] = None
+            return None
+        if matched_count == batch.total_leds:
+            self._zone_cache[key] = batch
+            return batch
+
+        idx = np.concatenate(ranges)
+        sub = _StageBatch(
+            total_leds=int(idx.size),
+            u=batch.u[idx],
+            d=batch.d[idx],
+            x=batch.x[idx],
+            abs_x=batch.abs_x[idx],
+            y=batch.y[idx],
+            z=batch.z[idx],
+            r=batch.r[idx],
+            r3d=batch.r3d[idx],
+            theta=batch.theta[idx],
+            fixture_index=batch.fixture_index[idx],
+            stage_h=batch.stage_h[idx],
+            slices=[],
+            fixture_zones=[],
+            indices=idx,
+            is_all=False,
+        )
+        self._zone_cache[key] = sub
+        return sub
+
+    def _get_gamma_lut(self, brightness: float, gamma: float) -> np.ndarray:
+        key = (round(brightness, 4), round(gamma, 4))
+        if key != self._gamma_lut_key:
+            scaled = self._gamma_lin * brightness
+            if gamma != 1.0:
+                scaled = np.power(scaled, gamma)
+            self._gamma_lut = np.clip(scaled * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+            self._gamma_lut_key = key
+        return self._gamma_lut
 
     def get_geometries_preview(self, max_samples: int = 64) -> dict[str, list[list[float]]]:
         """Return compact 3D preview coordinates for every fixture for the ELM Stage Canvas."""
@@ -316,7 +483,7 @@ class VisualRenderer:
         return any(gz in want for gz in geom.zones)
 
     def render(self, audio: AudioFrame, dt: float) -> dict[str, np.ndarray]:
-        """Render one complete multi-layer, multi-fixture RGB888 frame for every fixture."""
+        """Render one complete multi-layer, multi-fixture RGB888 frame in a single flat-stage pass."""
         self._tick += 1
         self.palette.step(dt)
         self.media.begin_frame(self._tick, dt)
@@ -329,15 +496,20 @@ class VisualRenderer:
             self._crossfade = min(1.0, self._crossfade + dt / 0.65)
 
         if audio.beat and (audio.sub > 0.28 or audio.kick > 0.55):
-            self.trigger_shockwave(strength=0.65 + 0.55 * max(audio.sub, audio.kick) * react, speed=1.35 + 0.9 * self.state.speed)
+            self.trigger_shockwave(
+                strength=0.65 + 0.55 * max(audio.sub, audio.kick) * react,
+                speed=1.35 + 0.9 * self.state.speed,
+            )
 
-        alive_waves: list[dict[str, float]] = []
-        for wave in self._shockwaves:
-            wave["radius"] += dt * wave["speed"]
-            wave["strength"] *= math.exp(-dt * 1.45)
-            if wave["radius"] < 2.6 and wave["strength"] > 0.04:
-                alive_waves.append(wave)
-        self._shockwaves = alive_waves
+        if self._shockwaves:
+            alive_waves: list[dict[str, float]] = []
+            decay = math.exp(-dt * 1.45)
+            for wave in self._shockwaves:
+                wave["radius"] += dt * wave["speed"]
+                wave["strength"] *= decay
+                if wave["radius"] < 2.6 and wave["strength"] > 0.04:
+                    alive_waves.append(wave)
+            self._shockwaves = alive_waves
 
         self._step_embers(audio, dt, speed_mult, react)
 
@@ -352,105 +524,123 @@ class VisualRenderer:
             sub_phase = (audio.beat_phase * 4.0) % 1.0
             strobe_gate = 1.0 if sub_phase < 0.24 else 0.0
 
+        batch = self._batch
+        if batch is None:
+            return {}
+
         # Handle Freeze latch cleanly
         if self.state.freeze and self._frozen_frames:
             out_frozen: dict[str, np.ndarray] = {}
-            for fid, geom in self._geoms.items():
+            for fid, s, e in batch.slices:
                 if self.state.blackout:
-                    out_frozen[fid] = np.zeros((geom.led_count, 3), dtype=np.uint8)
+                    out_frozen[fid] = np.zeros((e - s, 3), dtype=np.uint8)
                 else:
-                    out_frozen[fid] = self._frozen_frames.get(
-                        fid, np.zeros((geom.led_count, 3), dtype=np.uint8)
-                    ).copy()
-            out_frozen = self.locator.apply(out_frozen, dt)
-            return self.gray_mapper.apply(out_frozen)
+                    out_frozen[fid] = self._frozen_frames.get(fid, np.zeros((e - s, 3), dtype=np.uint8)).copy()
+            if self.locator.active:
+                out_frozen = self.locator.apply(out_frozen, dt)
+            if self.gray_mapper.active:
+                out_frozen = self.gray_mapper.apply(out_frozen)
+            return out_frozen
 
         # Precompute per-stem AudioFrame views once per frame
         stem_cache: dict[str, AudioFrame] = {"full": audio}
-        active_layers: list[tuple[LayerConfig, PaletteBlender, AudioFrame]] = []
-        for idx, layer in enumerate(self._layers):
+        comp = self._comp_buf
+        comp.fill(0.0)
+
+        active_layer_idx = 0
+        for layer in self._layers:
             if not layer.enabled or layer.opacity <= 1e-4:
                 continue
+            target_batch = self._get_zone_batch(layer.zones)
+            if target_batch is None:
+                continue
+
             if layer.audio_stem not in stem_cache:
                 stem_cache[layer.audio_stem] = audio.stem_view(layer.audio_stem)
+            stem_audio = stem_cache[layer.audio_stem]
             pb = self._get_layer_palette(layer, dt)
-            active_layers.append((layer, pb, stem_cache[layer.audio_stem]))
 
-        out: dict[str, np.ndarray] = {}
-        brightness = 0.0 if self.state.blackout else float(np.clip(self.state.brightness, 0.0, 1.0))
-        trail_keep = float(np.clip(self.state.trail, 0.0, 0.88)) ** (dt * 60.0)
-        gamma = float(np.clip(self.state.gamma, 1.0, 2.8))
-        hue_shift = float(self.state.hue_shift)
+            layer_react = min(1.5, max(0.0, react * layer.reactivity_mult))
+            layer_phase = self._phase * float(layer.speed_mult)
 
-        for fid, geom in self._geoms.items():
-            comp = np.zeros((geom.led_count, 3), dtype=np.float32)
-
-            for layer_idx, (layer, pb, stem_audio) in enumerate(active_layers):
-                if not self._matches_zones(geom, layer.zones):
-                    continue
-                layer_react = float(np.clip(react * layer.reactivity_mult, 0.0, 1.5))
-                layer_phase = self._phase * float(layer.speed_mult)
-
-                if layer.source_type in ("canvas", "media"):
-                    layer_rgb = self.media.render_for_fixture(
-                        source_type=layer.source_type,
-                        shader_id=layer.canvas_shader,
-                        media_id=layer.media_id,
-                        geom=geom,
-                        audio=stem_audio,
-                        palette=pb,
-                        phase=layer_phase,
-                        react=layer_react,
-                        symmetry=self.state.symmetry,
+            if layer.source_type in ("canvas", "media"):
+                layer_rgb = self.media.render_for_xy(
+                    source_type=layer.source_type,
+                    shader_id=layer.canvas_shader,
+                    media_id=layer.media_id,
+                    x=target_batch.x,
+                    y=target_batch.y,
+                    audio=stem_audio,
+                    palette=pb,
+                    phase=layer_phase,
+                    react=layer_react,
+                    symmetry=self.state.symmetry,
+                    cache_key=("batch", id(target_batch)),
+                )
+            else:
+                prog_id = layer.program if layer.program in PROGRAM_MAP else self.state.program
+                layer_rgb = self._render_program_batch(prog_id, target_batch, stem_audio, layer_react, pb, layer_phase)
+                # Smooth program crossfade on the primary base layer
+                if active_layer_idx == 0 and self._crossfade < 1.0 and self._prev_program != self.state.program:
+                    prev_rgb = self._render_program_batch(
+                        self._prev_program, target_batch, stem_audio, layer_react, pb, layer_phase
                     )
-                else:
-                    prog_id = layer.program if layer.program in PROGRAM_MAP else self.state.program
-                    layer_rgb = self._render_program(prog_id, geom, stem_audio, layer_react, pb, layer_phase)
-                    # Smooth program crossfade on the primary base layer
-                    if layer_idx == 0 and self._crossfade < 1.0 and self._prev_program != self.state.program:
-                        prev_rgb = self._render_program(self._prev_program, geom, stem_audio, layer_react, pb, layer_phase)
-                        s = self._crossfade * self._crossfade * (3.0 - 2.0 * self._crossfade)
-                        layer_rgb = (1.0 - s) * prev_rgb + s * layer_rgb
+                    s_ease = self._crossfade * self._crossfade * (3.0 - 2.0 * self._crossfade)
+                    layer_rgb = (1.0 - s_ease) * prev_rgb + s_ease * layer_rgb
 
+            if target_batch.is_all:
                 comp = blend_rgb(comp, layer_rgb, layer.blend_mode, layer.opacity)
+            else:
+                assert target_batch.indices is not None
+                comp[target_batch.indices] = blend_rgb(
+                    comp[target_batch.indices], layer_rgb, layer.blend_mode, layer.opacity
+                )
+            active_layer_idx += 1
 
-            # Subtle temporal persistence / trail smoothing
-            prev_trail = self._trails.get(fid)
-            if prev_trail is None or prev_trail.shape != comp.shape:
-                prev_trail = comp.copy()
-            blended = np.maximum(comp, prev_trail * trail_keep)
-            blended = 0.72 * blended + 0.28 * (prev_trail * trail_keep + comp * (1.0 - trail_keep))
-            self._trails[fid] = blended
+        # Temporal persistence / liquid trail across the whole stage in 1 vectorized pass
+        trail_keep = float(min(0.88, max(0.0, self.state.trail))) ** (dt * 60.0)
+        prev_scaled = self._trail_buf * trail_keep
+        blended = np.maximum(comp, prev_scaled)
+        blended = 0.72 * blended + 0.28 * (prev_scaled + comp * (1.0 - trail_keep))
+        self._trail_buf[:] = blended
 
-            frame = blended.copy()
-            if abs(hue_shift) >= 0.5:
-                frame = _apply_hue_shift(frame, hue_shift)
+        frame = blended
+        hue_shift = float(self.state.hue_shift)
+        if abs(hue_shift) >= 0.5:
+            frame = _apply_hue_shift(frame, hue_shift)
 
-            if self._drop_flash_env > 0.02:
-                warm_white = np.array([255.0, 238.0, 208.0], dtype=np.float32)
-                frame = frame * (1.0 - 0.75 * self._drop_flash_env) + warm_white * (0.95 * self._drop_flash_env)
+        if self._drop_flash_env > 0.02:
+            frame = frame * (1.0 - 0.75 * self._drop_flash_env) + _WARM_WHITE * (0.95 * self._drop_flash_env)
 
-            if self._blinder_env > 0.02:
-                tungsten = np.array([255.0, 214.0, 146.0], dtype=np.float32)
-                frame = np.clip(frame * (1.0 - 0.85 * self._blinder_env) + tungsten * self._blinder_env, 0.0, 255.0)
+        if self._blinder_env > 0.02:
+            frame = (frame * (1.0 - 0.85 * self._blinder_env) + _TUNGSTEN * self._blinder_env).clip(0.0, 255.0)
 
-            if self.state.strobe:
-                if strobe_gate > 0.5:
-                    frame = np.full_like(frame, np.array([245.0, 250.0, 255.0], dtype=np.float32))
-                else:
-                    frame = frame * 0.08
+        if self.state.strobe:
+            if strobe_gate > 0.5:
+                frame = np.broadcast_to(_STROBE_WHITE, frame.shape).copy()
+            else:
+                frame = frame * 0.08
 
-            norm = np.clip((frame / 255.0) * brightness, 0.0, 1.0)
-            if gamma != 1.0:
-                norm = np.power(norm, gamma)
-            out[fid] = np.clip(norm * 255.0 + 0.5, 0, 255).astype(np.uint8)
+        # 10-bit Gamma + Brightness LUT lookup (replaces expensive per-pixel np.power!)
+        if self.state.blackout or self.state.brightness <= 1e-4:
+            stage_u8 = np.zeros((batch.total_leds, 3), dtype=np.uint8)
+        else:
+            brightness = min(1.0, max(0.0, float(self.state.brightness)))
+            gamma = min(2.8, max(1.0, float(self.state.gamma)))
+            lut = self._get_gamma_lut(brightness, gamma)
+            idx = (frame * (1023.0 / 255.0)).astype(np.int32)
+            idx.clip(0, 1023, out=idx)
+            stage_u8 = lut[idx]
 
-        if not self.state.freeze:
-            self._frozen_frames = {k: v.copy() for k, v in out.items()}
+        # Zero-copy fixture views into the single flat stage_u8 buffer
+        out: dict[str, np.ndarray] = {fid: stage_u8[s:e] for fid, s, e in batch.slices}
+        self._frozen_frames = out
 
-        # Apply interactive Pixel Locator & Camera Gray-Code calibration overrides last
-        out = self.locator.apply(out, dt)
-        out = self.gray_mapper.apply(out)
+        # Apply interactive Pixel Locator & Camera Gray-Code calibration overrides only when active
+        if self.locator.active:
+            out = self.locator.apply(out, dt)
+        if self.gray_mapper.active:
+            out = self.gray_mapper.apply(out)
         return out
 
     def _step_embers(self, audio: AudioFrame, dt: float, speed_mult: float, react: float) -> None:
@@ -460,113 +650,149 @@ class VisualRenderer:
         if audio.beat and audio.bass > 0.25:
             burst = self._rng.random(self._ember_pos.shape) < (0.35 + 0.4 * react)
             respawn = respawn | burst
-        count = int(np.sum(respawn))
+        count = int(respawn.sum())
         if count > 0:
             self._ember_pos[respawn] = self._rng.uniform(-0.1, 0.22, size=count).astype(np.float32)
             self._ember_vel[respawn] = self._rng.uniform(0.32, 1.15, size=count).astype(np.float32) * (0.7 + 0.7 * audio.rms)
             self._ember_life[respawn] = self._rng.uniform(0.55, 1.15, size=count).astype(np.float32)
 
-    def _render_program(
+    def _render_program_batch(
         self,
         program_id: str,
-        geom: FixtureGeometry,
+        b: _StageBatch,
         audio: AudioFrame,
         react: float,
         palette: PaletteBlender,
         t: float,
     ) -> np.ndarray:
-        x = np.abs(geom.x) if self.state.symmetry else geom.x
-        y = geom.y
-        z = geom.z
-        r = geom.r3d
-        u = geom.d if self.state.symmetry else geom.u
+        x = b.abs_x if self.state.symmetry else b.x
+        y = b.y
+        z = b.z
+        r = b.r3d
+        u = b.d if self.state.symmetry else b.u
 
         if program_id == "abyssal_aurora":
             warp = np.sin(x * 3.2 - t * 0.9 + np.cos(y * 2.6 + z * 2.4 + t * 0.55))
             ribbon1 = 0.5 + 0.5 * np.sin(y * 3.8 + z * 1.8 + warp * 1.9 - t * 1.15)
             ribbon2 = 0.5 + 0.5 * np.cos(x * 4.5 - y * 2.1 + z * 2.8 + t * 0.78)
-            core = np.exp(-((r - 0.15) ** 2) / (0.42 + 0.55 * audio.sub * react))
-            shimmer = (0.5 + 0.5 * np.sin(u * 29.0 + t * 4.6)) ** 4 * audio.high * react * 0.75
-            val = np.clip(0.24 + 0.48 * (ribbon1 * 0.65 + ribbon2 * 0.35) + 0.36 * core * (0.45 + audio.bass * react) + shimmer, 0.0, 1.0)
-            lum = np.clip(0.42 + 0.62 * (val ** 1.05) * (0.68 + 0.52 * audio.rms * react + 0.28 * audio.beat_pulse * react), 0.0, 1.2)
-            return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+            core = np.exp(-((r - 0.15) ** 2) * (1.0 / (0.42 + 0.55 * audio.sub * react)))
+            sh = 0.5 + 0.5 * np.sin(u * 29.0 + t * 4.6)
+            sh2 = sh * sh
+            shimmer = (sh2 * sh2) * (audio.high * react * 0.75)
+            val = (0.24 + 0.48 * (ribbon1 * 0.65 + ribbon2 * 0.35) + 0.36 * core * (0.45 + audio.bass * react) + shimmer).clip(0.0, 1.0)
+            lum = (0.42 + 0.62 * val * (0.68 + 0.52 * audio.rms * react + 0.28 * audio.beat_pulse * react)).clip(0.0, 1.2)
+            res = palette.sample(val) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         if program_id == "plasma_cathedral":
             w1 = np.sin(x * 5.2 + t * 1.65)
             w2 = np.sin(y * 4.8 - t * 1.35)
             w3 = np.sin((x + y + z * 1.4) * 3.7 + t * 1.1)
             field = 0.5 + 0.5 * np.sin((w1 + w2 + w3) * 1.15 + r * 2.4 - t * 0.9)
-            shock = np.zeros_like(r)
-            for wave in self._shockwaves:
-                shock += np.exp(-((r - wave["radius"]) ** 2) / 0.025) * wave["strength"]
-            shock = np.clip(shock, 0.0, 1.25)
-            val = np.clip(0.18 + field * 0.68 + shock * 0.52, 0.0, 1.0)
-            lum = np.clip(0.36 + 0.64 * field * (0.62 + 0.58 * audio.bass * react) + 0.85 * shock, 0.0, 1.25)
-            return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+            if self._shockwaves:
+                shock = np.zeros_like(r)
+                for wave in self._shockwaves:
+                    shock += np.exp(-((r - wave["radius"]) ** 2) * 40.0) * wave["strength"]
+                shock.clip(0.0, 1.25, out=shock)
+                val = (0.18 + field * 0.68 + shock * 0.52).clip(0.0, 1.0)
+                lum = (0.36 + 0.64 * field * (0.62 + 0.58 * audio.bass * react) + 0.85 * shock).clip(0.0, 1.25)
+            else:
+                val = (0.18 + field * 0.68).clip(0.0, 1.0)
+                lum = (0.36 + 0.64 * field * (0.62 + 0.58 * audio.bass * react)).clip(0.0, 1.25)
+            res = palette.sample(val) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         if program_id == "kinetic_embers":
-            stage_h = np.clip((y + 0.75) / 1.55, 0.0, 1.0)
-            dist = np.abs(stage_h[:, None] - self._ember_pos[None, :])
+            stage_h = b.stage_h
+            dist = stage_h[:, None] - self._ember_pos[None, :]
             px_phase = np.sin((x[:, None] + z[:, None] * 0.7) * 4.2 + self._ember_seeds[None, :] * 19.0)
             spread = 0.032 + 0.035 * audio.mid * react
-            sparks = np.exp(-(dist ** 2) / (spread * spread)) * np.clip(0.55 + 0.45 * px_phase, 0.0, 1.0) * self._ember_life[None, :]
-            heat = np.clip(np.sum(sparks, axis=1) * 0.48, 0.0, 1.0)
-            bed = np.exp(-((stage_h) ** 2) / 0.09) * (0.35 + 0.75 * audio.sub * react)
-            val = np.clip(heat * 0.88 + bed * 0.62, 0.0, 1.0)
-            lum = np.clip(0.14 + 0.95 * val + 0.25 * audio.beat_pulse * react * bed, 0.0, 1.2)
-            return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+            inv_spread2 = -1.0 / (spread * spread)
+            sparks = np.exp((dist * dist) * inv_spread2) * (0.55 + 0.45 * px_phase).clip(0.0, 1.0) * self._ember_life[None, :]
+            heat = (sparks.sum(axis=1) * 0.48).clip(0.0, 1.0)
+            bed = np.exp(-(stage_h * stage_h) * (1.0 / 0.09)) * (0.35 + 0.75 * audio.sub * react)
+            val = (heat * 0.88 + bed * 0.62).clip(0.0, 1.0)
+            lum = (0.14 + 0.95 * val + 0.25 * audio.beat_pulse * react * bed).clip(0.0, 1.2)
+            res = palette.sample(val) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         if program_id == "prism_pendulum":
             beat_rad = (audio.phrase_bar + audio.bar_phase) * math.pi * 0.5
-            freq = 1.0 + 0.35 * (geom.fixture_index + 1)
-            braid1 = np.exp(-(((u - (0.5 + 0.44 * np.sin(beat_rad * 0.5 * freq + r * 1.4))) ** 2) / 0.018))
-            braid2 = np.exp(-(((u - (0.5 + 0.44 * np.cos(beat_rad * 0.75 * freq - r * 1.2))) ** 2) / 0.024))
+            freq = 1.0 + 0.35 * (b.fixture_index + 1.0)
+            d_b1 = u - (0.5 + 0.44 * np.sin(beat_rad * 0.5 * freq + r * 1.4))
+            d_b2 = u - (0.5 + 0.44 * np.cos(beat_rad * 0.75 * freq - r * 1.2))
+            braid1 = np.exp(-(d_b1 * d_b1) * (1.0 / 0.018))
+            braid2 = np.exp(-(d_b2 * d_b2) * (1.0 / 0.024))
             caustic = 0.5 + 0.5 * np.sin(u * 9.0 + z * 3.0 + t * 1.8 - r * 3.0)
-            energy = np.clip(braid1 + 0.72 * braid2 + 0.22 * caustic * (0.4 + audio.mid * react), 0.0, 1.0)
-            color_idx = np.clip(0.22 + 0.58 * energy + 0.22 * audio.centroid, 0.0, 1.0)
-            lum = np.clip(0.12 + 0.95 * energy * (0.68 + 0.45 * audio.rms * react + 0.25 * audio.beat_pulse), 0.0, 1.2)
-            return np.clip(palette.sample(color_idx) * lum[:, None], 0.0, 255.0)
+            energy = (braid1 + 0.72 * braid2 + 0.22 * caustic * (0.4 + audio.mid * react)).clip(0.0, 1.0)
+            color_idx = (0.22 + 0.58 * energy + 0.22 * audio.centroid).clip(0.0, 1.0)
+            lum = (0.12 + 0.95 * energy * (0.68 + 0.45 * audio.rms * react + 0.25 * audio.beat_pulse)).clip(0.0, 1.2)
+            res = palette.sample(color_idx) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         if program_id == "sub_horizon":
-            spec_idx = np.clip((u * 31.0).astype(np.int32), 0, 31)
+            spec_idx = (u * 31.0).astype(np.int32)
+            spec_idx.clip(0, 31, out=spec_idx)
             spec_val = audio.spectrum[spec_idx]
-            bass_reach = 0.24 + 0.72 * np.clip(audio.sub * 0.7 + audio.bass * 0.5, 0.0, 1.0) * (0.5 + 0.65 * react)
-            horizon = np.exp(-((r / max(0.18, bass_reach)) ** 2.4))
-            caustic = np.clip(spec_val * (0.55 + 0.65 * react), 0.0, 1.0)
+            bass_reach = 0.24 + 0.72 * min(1.0, max(0.0, audio.sub * 0.7 + audio.bass * 0.5)) * (0.5 + 0.65 * react)
+            rn = r * (1.0 / max(0.18, bass_reach))
+            horizon = np.exp(-(rn * rn * np.sqrt(rn)))
+            caustic = (spec_val * (0.55 + 0.65 * react)).clip(0.0, 1.0)
             ripple = 0.5 + 0.5 * np.sin(r * 10.0 - z * 4.0 - t * 2.6)
-            val = np.clip(horizon * 0.82 + caustic * 0.42 + ripple * 0.14 * audio.high, 0.0, 1.0)
-            lum = np.clip(0.10 + 0.92 * np.maximum(horizon, caustic * 0.82) * (0.75 + 0.35 * audio.beat_pulse), 0.0, 1.2)
-            return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+            val = (horizon * 0.82 + caustic * 0.42 + ripple * (0.14 * audio.high)).clip(0.0, 1.0)
+            lum = (0.10 + 0.92 * np.maximum(horizon, caustic * 0.82) * (0.75 + 0.35 * audio.beat_pulse)).clip(0.0, 1.2)
+            res = palette.sample(val) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         if program_id == "neural_pulse":
-            head1 = (t * 0.42 + geom.fixture_index * 0.19) % 1.0
-            head2 = (1.0 - (t * 0.31 + geom.fixture_index * 0.27) % 1.0)
-            d1 = np.minimum(np.abs(u - head1), 1.0 - np.abs(u - head1))
-            d2 = np.minimum(np.abs(u - head2), 1.0 - np.abs(u - head2))
+            head1 = (t * 0.42 + b.fixture_index * 0.19) % 1.0
+            head2 = 1.0 - ((t * 0.31 + b.fixture_index * 0.27) % 1.0)
+            a1 = np.abs(u - head1)
+            a2 = np.abs(u - head2)
+            d1 = np.minimum(a1, 1.0 - a1)
+            d2 = np.minimum(a2, 1.0 - a2)
             width = 0.045 + 0.06 * audio.bass * react
-            p1 = np.exp(-(d1 ** 2) / (width * width))
-            p2 = np.exp(-(d2 ** 2) / ((width * 1.2) ** 2)) * (0.45 + 0.65 * audio.mid * react)
-            synapse = np.clip(p1 + p2, 0.0, 1.0)
-            nodes = (0.5 + 0.5 * np.cos(u * math.pi * 6.0)) ** 6 * audio.beat_pulse * react
-            val = np.clip(0.2 + 0.72 * synapse + 0.35 * nodes, 0.0, 1.0)
-            lum = np.clip(0.08 + 0.98 * np.maximum(synapse, nodes * 0.9), 0.0, 1.2)
-            return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+            inv_w1 = -1.0 / (width * width)
+            inv_w2 = -1.0 / ((width * 1.2) ** 2)
+            p1 = np.exp((d1 * d1) * inv_w1)
+            p2 = np.exp((d2 * d2) * inv_w2) * (0.45 + 0.65 * audio.mid * react)
+            synapse = (p1 + p2).clip(0.0, 1.0)
+            nc = 0.5 + 0.5 * np.cos(u * (math.pi * 6.0))
+            nc2 = nc * nc
+            nodes = (nc2 * nc2 * nc2) * (audio.beat_pulse * react)
+            val = (0.2 + 0.72 * synapse + 0.35 * nodes).clip(0.0, 1.0)
+            lum = (0.08 + 0.98 * np.maximum(synapse, nodes * 0.9)).clip(0.0, 1.2)
+            res = palette.sample(val) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         if program_id == "velvet_strobe":
             beam_angle = t * 1.35 + audio.bar_phase * math.pi * 2.0
-            beam = np.cos(geom.theta - beam_angle + z * 1.2)
-            beam_mask = np.clip((beam - 0.15) / 0.85, 0.0, 1.0) ** 2.2
+            beam = np.cos(b.theta - beam_angle + z * 1.2)
+            bm = ((beam - 0.15) * (1.0 / 0.85)).clip(0.0, 1.0)
+            beam_mask = bm * bm
             gate = 0.22 + 0.78 * (audio.beat_pulse ** 0.65)
-            bar_sweep = np.exp(-(((u - audio.beat_phase) ** 2) / 0.03))
-            val = np.clip(0.25 + 0.55 * beam_mask + 0.38 * bar_sweep, 0.0, 1.0)
-            lum = np.clip((0.18 + 0.88 * np.maximum(beam_mask * gate, bar_sweep * (0.4 + 0.7 * audio.high * react))), 0.0, 1.2)
-            return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+            du = u - audio.beat_phase
+            bar_sweep = np.exp(-(du * du) * (1.0 / 0.03))
+            val = (0.25 + 0.55 * beam_mask + 0.38 * bar_sweep).clip(0.0, 1.0)
+            lum = (0.18 + 0.88 * np.maximum(beam_mask * gate, bar_sweep * (0.4 + 0.7 * audio.high * react))).clip(0.0, 1.2)
+            res = palette.sample(val) * lum[:, None]
+            res.clip(0.0, 255.0, out=res)
+            return res
 
         # solar_corona
-        angle = geom.theta + t * 0.75 + 0.55 * np.sin(r * 3.5 + z * 2.0 - t * 1.1)
+        angle = b.theta + t * 0.75 + 0.55 * np.sin(r * 3.5 + z * 2.0 - t * 1.1)
         flares = 0.5 + 0.5 * np.sin(angle * 3.0 + np.sin(r * 5.0 - t * 1.9))
-        corona_ring = np.exp(-((r - (0.48 + 0.18 * audio.bass * react)) ** 2) / 0.065)
+        dr = r - (0.48 + 0.18 * audio.bass * react)
+        corona_ring = np.exp(-(dr * dr) * (1.0 / 0.065))
         turbulence = 0.5 + 0.5 * np.cos(x * 6.0 - y * 4.5 + z * 3.0 + t * 2.1)
-        val = np.clip(0.18 + 0.52 * flares + 0.42 * corona_ring + 0.24 * turbulence * audio.centroid, 0.0, 1.0)
-        lum = np.clip(0.20 + 0.82 * (0.55 * flares + 0.75 * corona_ring) * (0.65 + 0.5 * audio.rms * react + 0.3 * audio.beat_pulse), 0.0, 1.25)
-        return np.clip(palette.sample(val) * lum[:, None], 0.0, 255.0)
+        val = (0.18 + 0.52 * flares + 0.42 * corona_ring + 0.24 * turbulence * audio.centroid).clip(0.0, 1.0)
+        lum = (0.20 + 0.82 * (0.55 * flares + 0.75 * corona_ring) * (0.65 + 0.5 * audio.rms * react + 0.3 * audio.beat_pulse)).clip(0.0, 1.25)
+        res = palette.sample(val) * lum[:, None]
+        res.clip(0.0, 255.0, out=res)
+        return res

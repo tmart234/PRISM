@@ -21,13 +21,7 @@ from typing import Any
 import httpx
 
 from .bundle import push_show_bundle
-
-
-def normalize_base_url(url: str) -> str:
-    base = url.strip().rstrip("/")
-    if not base.startswith(("http://", "https://")):
-        base = "http://" + base
-    return base
+from .config import normalize_base_url
 
 
 async def push_bundle_file(

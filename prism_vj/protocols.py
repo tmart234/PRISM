@@ -14,8 +14,15 @@ from typing import Iterable
 
 import numpy as np
 
-from .config import ControllerConfig, FixtureConfig, PixelFormat, ProtocolKind
-from .ddp import DDP_DEFAULT_PORT, DDP_TYPE_RGB24, DDP_TYPE_RGBW32, DDPSender, FixtureStreamStats
+from .config import ControllerConfig, FixtureConfig, PixelFormat, ProtocolKind, pixel_format_bpp
+from .ddp import (
+    DDP_DEFAULT_PORT,
+    DDP_TYPE_RGB24,
+    DDP_TYPE_RGBW32,
+    DDPSender,
+    FixtureStreamStats,
+    UdpSenderBase,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +42,6 @@ _ARTNET_HEADER = b"Art-Net\x00"
 _ARTNET_OP_DMX = 0x5000
 _ARTNET_OP_SYNC = 0x5200
 _ARTNET_PROT_VER = 14
-
-
-def pixel_format_bpp(pixel_format: PixelFormat) -> int:
-    return 4 if pixel_format in ("rgbw", "grbw") else 3
 
 
 def encode_pixels(
@@ -243,26 +246,17 @@ def split_pixel_bytes_into_universes(pixel_bytes: bytes, *, bytes_per_pixel: int
     return [pixel_bytes[i : i + max_slots] for i in range(0, len(pixel_bytes), max_slots)]
 
 
-class SacnSender:
+class SacnSender(UdpSenderBase):
     """Non-blocking ANSI E1.31 (sACN) UDP sender supporting unicast, multicast, and E1.31 Sync."""
+
+    protocol_name = "sacn"
+    multicast_ttl = 2
 
     def __init__(self, source_name: str = "PRISM VJ") -> None:
         self.source_name = source_name
         self._cid = uuid.uuid4().bytes
-        self._sock: socket.socket | None = None
         self._sequences: dict[int, int] = {}
-        self._stats: dict[str, FixtureStreamStats] = {}
-        self._open_socket()
-
-    def _open_socket(self) -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setblocking(False)
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262_144)
-            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-        except OSError:
-            pass
-        self._sock = sock
+        super().__init__()
 
     def _next_seq(self, universe: int) -> int:
         seq = (self._sequences.get(universe, 0) + 1) & 0xFF
@@ -331,37 +325,16 @@ class SacnSender:
         except (BlockingIOError, OSError):
             return False
 
-    def get_stats(self, target_id: str) -> dict[str, object]:
-        stats = self._stats.get(target_id)
-        return stats.to_dict() if stats else FixtureStreamStats(protocol="sacn").to_dict()
 
-    def close(self) -> None:
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-            self._sock = None
-
-
-class ArtNetSender:
+class ArtNetSender(UdpSenderBase):
     """Non-blocking Art-Net 4 (ArtDmx + ArtSync) UDP sender."""
 
-    def __init__(self) -> None:
-        self._sock: socket.socket | None = None
-        self._sequences: dict[str, int] = {}
-        self._stats: dict[str, FixtureStreamStats] = {}
-        self._open_socket()
+    protocol_name = "artnet"
+    enable_broadcast = True
 
-    def _open_socket(self) -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.setblocking(False)
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262_144)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        except OSError:
-            pass
-        self._sock = sock
+    def __init__(self) -> None:
+        self._sequences: dict[str, int] = {}
+        super().__init__()
 
     def _next_seq(self, key: str) -> int:
         seq = self._sequences.get(key, 0) + 1
@@ -413,18 +386,6 @@ class ArtNetSender:
             return True
         except (BlockingIOError, OSError):
             return False
-
-    def get_stats(self, target_id: str) -> dict[str, object]:
-        stats = self._stats.get(target_id)
-        return stats.to_dict() if stats else FixtureStreamStats(protocol="artnet").to_dict()
-
-    def close(self) -> None:
-        if self._sock is not None:
-            try:
-                self._sock.close()
-            except OSError:
-                pass
-            self._sock = None
 
 
 class OutputRouter:

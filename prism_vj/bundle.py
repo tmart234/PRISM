@@ -23,6 +23,7 @@ from .config import (
     OscOutConfig,
     ShowControlConfig,
     default_layers,
+    normalize_base_url,
 )
 
 if TYPE_CHECKING:
@@ -210,9 +211,7 @@ async def push_show_bundle(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
     """Push an exported show bundle directly from a Mac workstation to a remote Radxa Zero 3W / Pi 5."""
-    base = target_base_url.strip().rstrip("/")
-    if not base.startswith(("http://", "https://")):
-        base = "http://" + base
+    base = normalize_base_url(target_base_url)
 
     kwargs: dict[str, Any] = {"timeout": timeout}
     if transport is not None:

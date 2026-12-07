@@ -176,5 +176,6 @@ class PaletteBlender:
 
     def sample(self, values: np.ndarray) -> np.ndarray:
         """Map normalized scalar array `values` in `0..1` to `(N, 3)` float32 RGB (`0..255`)."""
-        idx = np.clip((values * 255.0).astype(np.int32), 0, 255)
+        idx = (values * 255.0).astype(np.int32)
+        idx.clip(0, 255, out=idx)
         return self._current_lut[idx]

@@ -70,6 +70,8 @@ class AutoVJConductor:
         self.energy_state: str = "GROOVE"
         self._short_rms: deque[float] = deque(maxlen=45)
         self._long_rms: deque[float] = deque(maxlen=360)
+        self._short_sum: float = 0.0
+        self._long_sum: float = 0.0
         self._last_change_at: float = 0.0
         self._last_phrase_bar: int = 0
         self._drop_index: int = 0
@@ -121,11 +123,19 @@ class AutoVJConductor:
         vibe_steering: bool = True,
         key_hue_shift: bool = False,
     ) -> ConductorCue:
-        self._short_rms.append(audio.rms)
-        self._long_rms.append(audio.rms)
+        rms_v = float(audio.rms)
+        if len(self._short_rms) == self._short_rms.maxlen:
+            self._short_sum -= self._short_rms[0]
+        self._short_rms.append(rms_v)
+        self._short_sum += rms_v
 
-        short_avg = float(np.mean(self._short_rms)) if self._short_rms else audio.rms
-        long_avg = float(np.mean(self._long_rms)) if self._long_rms else max(0.2, audio.rms)
+        if len(self._long_rms) == self._long_rms.maxlen:
+            self._long_sum -= self._long_rms[0]
+        self._long_rms.append(rms_v)
+        self._long_sum += rms_v
+
+        short_avg = self._short_sum / len(self._short_rms)
+        long_avg = self._long_sum / len(self._long_rms) if self._long_rms else max(0.2, rms_v)
         ratio = short_avg / max(0.08, long_avg)
 
         arousal = context.arousal if context is not None else short_avg

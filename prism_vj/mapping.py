@@ -411,9 +411,13 @@ class GrayCodeMapper:
         sess.completed = True
         return points
 
+    @property
+    def active(self) -> bool:
+        return self.session is not None and not self.session.completed
+
     def apply(self, frames: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         """Override output frames with the active Gray-code calibration pattern."""
-        if self.session is None or self.session.completed:
+        if not self.active or self.session is None:
             return frames
         out: dict[str, np.ndarray] = {}
         for fid, pix in frames.items():

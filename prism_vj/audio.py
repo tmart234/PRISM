@@ -261,6 +261,39 @@ def _build_chroma_matrix(freqs: np.ndarray) -> np.ndarray:
     return mat
 
 
+def _write_ring(buf: np.ndarray, pos: int, data: np.ndarray) -> int:
+    """Write `data` into circular `buf` at `pos` with zero heap allocations; return new write index."""
+    n = len(data)
+    cap = len(buf)
+    if n >= cap:
+        buf[:] = data[-cap:]
+        return 0
+    end = pos + n
+    if end <= cap:
+        buf[pos:end] = data
+        return 0 if end == cap else end
+    first = cap - pos
+    buf[pos:] = data[:first]
+    rem = n - first
+    buf[:rem] = data[first:]
+    return rem
+
+
+def _read_ring(buf: np.ndarray, pos: int, count: int) -> np.ndarray:
+    """Read the newest `count` samples ending at circular pointer `pos` into a contiguous array."""
+    cap = len(buf)
+    want = min(cap, count)
+    if pos == 0:
+        return buf[cap - want :].copy()
+    if want <= pos:
+        return buf[pos - want : pos].copy()
+    out = np.empty(want, dtype=buf.dtype)
+    tail = want - pos
+    out[:tail] = buf[cap - tail :]
+    out[tail:] = buf[:pos]
+    return out
+
+
 class AudioAnalyzer:
     """Thread-safe Tier-1 audio feature extractor with dual-window FFT, per-band AGC, HPSS, and chroma."""
 
@@ -274,17 +307,19 @@ class AudioAnalyzer:
         self._win_long = np.hanning(self._fft_long).astype(np.float32)
         self._win_short = np.hanning(self._fft_short).astype(np.float32)
         self._ring = np.zeros(self._fft_long, dtype=np.float32)
+        self._ring_pos = 0
 
-        # Rolling 4.5-second mono PCM buffer for Tier-2 Music Context AI worker
+        # Rolling 4.5-second mono PCM circular buffer for Tier-2 Music Context AI worker
         self._pcm_sr = max(8000, int(config.sample_rate))
         self._pcm_len = int(self._pcm_sr * 4.5)
         self._pcm_ring = np.zeros(self._pcm_len, dtype=np.float32)
+        self._pcm_pos = 0
         self._pcm_has_live = False
 
         self._stream: Any = None
         self._live_error: str | None = None
 
-        # Precompute 32 log-spaced frequency bin edges across 30 Hz .. 15 kHz for both FFT sizes
+        # Precompute 32 log-spaced frequency bin edges and BLAS/NEON band-projection matrices
         sr = max(8000, int(config.sample_rate))
         freqs_long = np.fft.rfftfreq(self._fft_long, d=1.0 / sr)
         freqs_short = np.fft.rfftfreq(self._fft_short, d=1.0 / sr)
@@ -292,16 +327,32 @@ class AudioAnalyzer:
 
         self._slices_long: list[tuple[int, int]] = []
         self._slices_short: list[tuple[int, int]] = []
+        self._band_mat_long = np.zeros((14, len(freqs_long)), dtype=np.float32)
+        self._band_mat_short = np.zeros((18, len(freqs_short)), dtype=np.float32)
         for i in range(32):
+            tilt = 1.0 + 0.055 * i
             lo_l = int(np.searchsorted(freqs_long, edges[i]))
-            hi_l = max(lo_l + 1, int(np.searchsorted(freqs_long, edges[i + 1])))
-            self._slices_long.append((lo_l, min(len(freqs_long), hi_l)))
+            hi_l = max(lo_l + 1, min(len(freqs_long), int(np.searchsorted(freqs_long, edges[i + 1]))))
+            self._slices_long.append((lo_l, hi_l))
+            if i < 14 and hi_l > lo_l:
+                self._band_mat_long[i, lo_l:hi_l] = tilt / float(hi_l - lo_l)
 
             lo_s = int(np.searchsorted(freqs_short, edges[i]))
-            hi_s = max(lo_s + 1, int(np.searchsorted(freqs_short, edges[i + 1])))
-            self._slices_short.append((lo_s, min(len(freqs_short), hi_s)))
+            hi_s = max(lo_s + 1, min(len(freqs_short), int(np.searchsorted(freqs_short, edges[i + 1]))))
+            self._slices_short.append((lo_s, hi_s))
+            if i >= 14 and hi_s > lo_s:
+                self._band_mat_short[i - 14, lo_s:hi_s] = tilt / float(hi_s - lo_s)
 
         self._chroma_matrix = _build_chroma_matrix(freqs_long)
+        self._live_fft_tick = 0
+        self._cached_low_spec = np.zeros(14, dtype=np.float32)
+        self._cached_chroma = np.zeros(12, dtype=np.float32)
+
+        # Precomputed static DSP vectors (zero per-frame allocations)
+        self._flux_weights = np.linspace(1.6, 0.5, 32, dtype=np.float32)
+        self._bin_positions = np.linspace(0.0, 1.0, 32, dtype=np.float32)
+        self._hpss_padded = np.empty(36, dtype=np.float32)
+        self._hpss_row = 0
 
         # Smoothed DSP state, Per-Band AGC, and Rolling HPSS Spectrogram Buffer
         self._smooth_spec = np.zeros(32, dtype=np.float32)
@@ -311,6 +362,8 @@ class AudioAnalyzer:
         self._spec_history = np.zeros((11, 32), dtype=np.float32)
         self._chroma_smooth = np.zeros(12, dtype=np.float32)
         self._flux_history: deque[float] = deque(maxlen=64)
+        self._flux_sum: float = 0.0
+        self._flux_sum_sq: float = 0.0
         self._beat_times: deque[float] = deque(maxlen=16)
         self._tap_times: deque[float] = deque(maxlen=8)
 
@@ -385,19 +438,9 @@ class AudioAnalyzer:
 
             def _callback(indata: np.ndarray, frames: int, _time_info: Any, _status: Any) -> None:
                 mono = indata[:, 0] if indata.ndim > 1 else indata
-                n = len(mono)
                 with self._lock:
-                    if n >= self._fft_long:
-                        self._ring[:] = mono[-self._fft_long :]
-                    else:
-                        self._ring = np.roll(self._ring, -n)
-                        self._ring[-n:] = mono
-
-                    if n >= self._pcm_len:
-                        self._pcm_ring[:] = mono[-self._pcm_len :]
-                    else:
-                        self._pcm_ring = np.roll(self._pcm_ring, -n)
-                        self._pcm_ring[-n:] = mono
+                    self._ring_pos = _write_ring(self._ring, self._ring_pos, mono)
+                    self._pcm_pos = _write_ring(self._pcm_ring, self._pcm_pos, mono)
                     self._pcm_has_live = True
 
             self._stream = sd.InputStream(
@@ -434,7 +477,7 @@ class AudioAnalyzer:
             if not has_live:
                 return np.zeros(int(seconds * target_sr), dtype=np.float32), False
             want = min(self._pcm_len, max(512, int(seconds * self._pcm_sr)))
-            raw = self._pcm_ring[-want:].copy()
+            raw = _read_ring(self._pcm_ring, self._pcm_pos, want)
 
         if self._pcm_sr == target_sr:
             return raw, True
@@ -511,19 +554,21 @@ class AudioAnalyzer:
         return frame
 
     def _compute_hpss(self, spec: np.ndarray) -> tuple[float, float, float, float]:
-        """Ultra-fast rolling median HPSS separating harmonic sustain from percussive hits (<0.2 ms)."""
-        self._spec_history[:-1] = self._spec_history[1:]
-        self._spec_history[-1] = spec
+        """Ultra-fast rolling median HPSS separating harmonic sustain from percussive hits."""
+        self._spec_history[self._hpss_row] = spec
+        self._hpss_row = (self._hpss_row + 1) % 11
 
         if not self.config.hpss_enabled:
-            e = float(np.mean(spec))
-            return e * 0.5, e * 0.5, 0.5, float(np.mean(spec[9:21]))
+            e = float(spec.mean())
+            return e * 0.5, e * 0.5, 0.5, float(spec[9:21].mean())
 
         # Temporal median preserves sustained harmonic partials; frequency median preserves vertical transients
         h_spec = np.median(self._spec_history, axis=0)
-        padded = np.pad(spec, (2, 2), mode="edge")
-        # 5-bin sliding median across frequency
-        windows = np.lib.stride_tricks.sliding_window_view(padded, 5)
+        pad = self._hpss_padded
+        pad[0] = pad[1] = spec[0]
+        pad[2:34] = spec
+        pad[34] = pad[35] = spec[31]
+        windows = np.lib.stride_tricks.sliding_window_view(pad, 5)
         p_spec = np.median(windows, axis=1)
 
         h2 = h_spec * h_spec
@@ -532,44 +577,51 @@ class AudioAnalyzer:
         h_masked = spec * (h2 / denom)
         p_masked = spec * (p2 / denom)
 
-        harmonic = float(np.clip(np.mean(h_masked) * 1.45, 0.0, 1.0))
-        percussive = float(np.clip(np.mean(p_masked) * 1.75, 0.0, 1.0))
-        ratio = float(np.clip(percussive / (percussive + harmonic + 1e-5), 0.0, 1.0))
+        harmonic = min(1.0, max(0.0, float(h_masked.mean()) * 1.45))
+        percussive = min(1.0, max(0.0, float(p_masked.mean()) * 1.75))
+        ratio = min(1.0, max(0.0, percussive / (percussive + harmonic + 1e-5)))
         # Human vocal formants live primarily in bands 9..21 (~300 Hz .. 3.4 kHz) harmonic energy
-        vocal_energy = float(np.clip(np.mean(h_masked[9:21]) * 1.75, 0.0, 1.0))
+        vocal_energy = min(1.0, max(0.0, float(h_masked[9:21].mean()) * 1.75))
         return percussive, harmonic, ratio, vocal_energy
 
     def _sample_live(self, t: float, dt: float) -> AudioFrame:
+        run_long = (self._live_fft_tick & 1) == 0
+        self._live_fft_tick += 1
+        gain = float(self.config.gain)
+
         with self._lock:
-            samples_long = self._ring.copy()
+            if run_long:
+                samples_long = _read_ring(self._ring, self._ring_pos, self._fft_long)
+                samples_short = samples_long[-self._fft_short :]
+            else:
+                samples_long = None
+                samples_short = _read_ring(self._ring, self._ring_pos, self._fft_short)
 
-        samples_long = samples_long * float(self.config.gain)
-        samples_short = samples_long[-self._fft_short :]
-        rms_raw = float(np.sqrt(np.mean(samples_short * samples_short) + 1e-12))
+        if gain != 1.0:
+            if samples_long is not None:
+                samples_long *= gain
+                samples_short = samples_long[-self._fft_short :]
+            else:
+                samples_short *= gain
 
-        chroma_raw = np.zeros(12, dtype=np.float32)
+        rms_raw = math.sqrt(float(np.dot(samples_short, samples_short)) / self._fft_short + 1e-12)
+
         if rms_raw < self.config.noise_floor * 0.25:
             spec_raw = np.zeros(32, dtype=np.float32)
+            chroma_raw = np.zeros(12, dtype=np.float32)
         else:
-            mag_long = np.abs(np.fft.rfft(samples_long * self._win_long)) / (self._fft_long * 0.25)
-            mag_short = np.abs(np.fft.rfft(samples_short * self._win_short)) / (self._fft_short * 0.25)
+            mag_short = np.abs(np.fft.rfft(samples_short * self._win_short)).astype(np.float32) * (1.0 / (self._fft_short * 0.25))
+            if samples_long is not None:
+                mag_long = np.abs(np.fft.rfft(samples_long * self._win_long)).astype(np.float32) * (1.0 / (self._fft_long * 0.25))
+                self._cached_low_spec = self._band_mat_long @ mag_long
+                chroma = self._chroma_matrix @ mag_long
+                c_max = float(chroma.max())
+                self._cached_chroma = (chroma * (1.0 / c_max)) if c_max > 1e-6 else chroma
 
-            spec_raw = np.zeros(32, dtype=np.float32)
-            for i in range(32):
-                # Use high-resolution 4096-pt FFT for sub/bass/low-mid (bins 0..13),
-                # and snappy 512-pt FFT for crisp upper-mid/high percussion transients (bins 14..31).
-                if i < 14:
-                    lo, hi = self._slices_long[i]
-                    val = float(np.mean(mag_long[lo:hi]))
-                else:
-                    lo, hi = self._slices_short[i]
-                    val = float(np.mean(mag_short[lo:hi]))
-                spec_raw[i] = val * (1.0 + 0.055 * i)
-
-            chroma_raw = self._chroma_matrix @ mag_long
-            c_max = float(np.max(chroma_raw))
-            if c_max > 1e-6:
-                chroma_raw = chroma_raw / c_max
+            spec_raw = np.empty(32, dtype=np.float32)
+            spec_raw[:14] = self._cached_low_spec
+            spec_raw[14:] = self._band_mat_short @ mag_short
+            chroma_raw = self._cached_chroma
 
         return self._finalize_spectrum(spec_raw, rms_raw, t, dt, source="live", chroma_raw=chroma_raw)
 
@@ -597,16 +649,16 @@ class AudioAnalyzer:
     ) -> AudioFrame:
         # Global + Per-Band Adaptive Gain Control (prevents sub-bass kicks from ducking highs/vocals)
         decay_60 = 0.992 ** (dt * 60.0)
-        frame_peak = float(np.max(spec_raw)) if spec_raw.size else 0.0
+        frame_peak = float(spec_raw.max()) if spec_raw.size else 0.0
         self._agc_peak = max(frame_peak, self._agc_peak * decay_60, 0.08)
 
         if self.config.per_band_agc:
             self._band_peaks = np.maximum(spec_raw, np.maximum(self._band_peaks * decay_60, 0.06))
             # Blend 55% per-band ceiling + 45% global ceiling so relative dynamics stay musical
             eff_ceil = 0.55 * self._band_peaks + 0.45 * self._agc_peak
-            spec_norm = np.clip(spec_raw / np.maximum(eff_ceil, 0.06), 0.0, 1.0)
+            spec_norm = (spec_raw / np.maximum(eff_ceil, 0.06)).clip(0.0, 1.0)
         else:
-            spec_norm = np.clip(spec_raw / self._agc_peak, 0.0, 1.0)
+            spec_norm = (spec_raw / self._agc_peak).clip(0.0, 1.0)
 
         spec_norm = np.where(spec_norm < self.config.noise_floor, 0.0, spec_norm).astype(np.float32)
 
@@ -615,19 +667,26 @@ class AudioAnalyzer:
         self._smooth_spec = (self._smooth_spec + alpha * (spec_norm - self._smooth_spec)).astype(np.float32)
 
         # Positive spectral flux (low-end weighted for punchy beat detection)
-        weights = np.linspace(1.6, 0.5, 32, dtype=np.float32)
-        diff = np.maximum(0.0, self._smooth_spec - self._prev_spec) * weights
-        flux = float(np.clip(np.mean(diff) * 4.5, 0.0, 1.0))
-        self._prev_spec = self._smooth_spec.copy()
+        diff = np.maximum(0.0, self._smooth_spec - self._prev_spec) * self._flux_weights
+        flux = min(1.0, max(0.0, float(diff.mean()) * 4.5))
+        self._prev_spec[:] = self._smooth_spec
+
+        if len(self._flux_history) == self._flux_history.maxlen:
+            old_f = self._flux_history[0]
+            self._flux_sum -= old_f
+            self._flux_sum_sq -= old_f * old_f
         self._flux_history.append(flux)
+        self._flux_sum += flux
+        self._flux_sum_sq += flux * flux
 
         # Real-time HPSS
         percussive, harmonic, perc_ratio, vocal_energy = self._compute_hpss(self._smooth_spec)
 
         # Isolated percussion band transients (kick / snare / hi-hat)
-        low_now = float(np.mean(self._smooth_spec[0:5]))
-        mid_now = float(np.mean(self._smooth_spec[10:18]))
-        high_now = float(np.mean(self._smooth_spec[22:32]))
+        s = self._smooth_spec
+        low_now = float(s[0:5].mean())
+        mid_now = float(s[10:18].mean())
+        high_now = float(s[22:32].mean())
         if (low_now - self._prev_low) > 0.07 and low_now > 0.25:
             self._kick_env = 1.0
         else:
@@ -643,16 +702,16 @@ class AudioAnalyzer:
         self._prev_low, self._prev_mid, self._prev_high = low_now, mid_now, high_now
 
         # Spectral flatness (geometric mean / arithmetic mean -> 1.0 = noise/cymbals, 0.0 = pure tone)
-        eps_spec = self._smooth_spec + 1e-4
-        geom_mean = float(np.exp(np.mean(np.log(eps_spec))))
-        arith_mean = float(np.mean(eps_spec))
-        flatness = float(np.clip(geom_mean / max(arith_mean, 1e-5), 0.0, 1.0))
+        eps_spec = s + 1e-4
+        geom_mean = math.exp(float(np.log(eps_spec).mean()))
+        arith_mean = float(eps_spec.mean())
+        flatness = min(1.0, max(0.0, geom_mean / max(arith_mean, 1e-5)))
 
         # Smooth chromagram + dominant pitch class
         if chroma_raw is not None and chroma_raw.shape == (12,):
             self._chroma_smooth = (0.82 * self._chroma_smooth + 0.18 * chroma_raw).astype(np.float32)
-        c_max = float(np.max(self._chroma_smooth))
-        chroma_out = (self._chroma_smooth / c_max) if c_max > 1e-4 else self._chroma_smooth.copy()
+        c_max = float(self._chroma_smooth.max())
+        chroma_out = (self._chroma_smooth * (1.0 / c_max)) if c_max > 1e-4 else self._chroma_smooth.copy()
         key_idx = int(np.argmax(chroma_out)) if c_max > 1e-4 else 0
 
         # Beat & Phase-Locked Tempo Tracking (or External Clock Lock)
@@ -674,8 +733,13 @@ class AudioAnalyzer:
                 self._beat_pulse *= math.exp(-dt * 8.5)
         else:
             clock_source = "tap" if self.config.bpm_override is not None else "internal"
-            avg_flux = float(np.mean(self._flux_history)) if self._flux_history else 0.1
-            std_flux = float(np.std(self._flux_history)) if len(self._flux_history) > 4 else 0.05
+            n_hist = len(self._flux_history)
+            avg_flux = (self._flux_sum / n_hist) if n_hist else 0.1
+            if n_hist > 4:
+                var = max(0.0, (self._flux_sum_sq / n_hist) - avg_flux * avg_flux)
+                std_flux = math.sqrt(var)
+            else:
+                std_flux = 0.05
             min_gap = 60.0 / 192.0
             beat = False
             if flux > max(0.14, avg_flux + 1.32 * std_flux) and (t - self._last_beat_at) >= min_gap:
@@ -697,7 +761,7 @@ class AudioAnalyzer:
                             est *= 2.0
                         while est > 180.0:
                             est *= 0.5
-                        self._bpm = 0.86 * self._bpm + 0.14 * float(np.clip(est, 70.0, 185.0))
+                        self._bpm = 0.86 * self._bpm + 0.14 * min(185.0, max(70.0, est))
                 # Gentle PLL phase nudge toward integer beat
                 frac = self._accum_beats % 1.0
                 err = frac if frac < 0.5 else frac - 1.0
@@ -714,14 +778,14 @@ class AudioAnalyzer:
                 self._last_bar_int = bar_int
                 downbeat = True
 
-        sub = float(np.mean(self._smooth_spec[0:4]))
-        bass = float(np.mean(self._smooth_spec[4:9]))
-        mid = float(np.mean(self._smooth_spec[9:20]))
-        high = float(np.mean(self._smooth_spec[20:32]))
-        rms = float(np.clip(max(rms_raw / max(self._agc_peak, 0.15), np.mean(self._smooth_spec) * 1.15), 0.0, 1.0))
+        sub = float(s[0:4].mean())
+        bass = float(s[4:9].mean())
+        mid = float(s[9:20].mean())
+        high = float(s[20:32].mean())
+        rms = min(1.0, max(0.0, max(rms_raw / max(self._agc_peak, 0.15), float(s.mean()) * 1.15)))
 
-        total = float(np.sum(self._smooth_spec)) + 1e-6
-        centroid = float(np.sum(self._smooth_spec * np.linspace(0.0, 1.0, 32, dtype=np.float32)) / total)
+        total = float(s.sum()) + 1e-6
+        centroid = float(np.dot(s, self._bin_positions) / total)
 
         return AudioFrame(
             timestamp=t,
@@ -739,7 +803,7 @@ class AudioAnalyzer:
             beat_phase=beat_phase,
             bar_phase=bar_phase,
             phrase_bar=phrase_bar,
-            spectrum=self._smooth_spec.copy(),
+            spectrum=s.copy(),
             source=source,
             percussive=percussive,
             harmonic=harmonic,
@@ -806,7 +870,7 @@ class AudioAnalyzer:
         else:
             self._beat_pulse *= math.exp(-dt * 7.8)
 
-        bins = np.linspace(0.0, 1.0, 32, dtype=np.float32)
+        bins = self._bin_positions
         kick_env = math.exp(-beat_phase * 7.5) * (0.20 if is_breakdown else 1.0)
         offbeat_hat = math.exp(-(((beat_phase + 0.5) % 1.0) * 14.0)) * float(groove["hat_sparkle"])
         snare_env = (

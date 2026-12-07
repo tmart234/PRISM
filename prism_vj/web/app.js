@@ -99,6 +99,10 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function slugify(text, fallback = "item") {
+    return String(text || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || fallback;
+  }
+
   function showToast(msg) {
     const el = $("toastBanner");
     if (!el) return;
@@ -1725,7 +1729,7 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const name = String(fd.get("name") || "").trim();
-      const id = `ctrl-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || Date.now()}`;
+      const id = `ctrl-${slugify(name, String(Date.now()))}`;
       await api("/api/controllers", {
         method: "POST",
         body: JSON.stringify({
@@ -1795,7 +1799,7 @@
       try {
         const res = await api("/api/fixtures/probe", { method: "POST", body: JSON.stringify({ host }) });
         const dev = res.device;
-        const id = dev.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `wled-${Date.now()}`;
+        const id = slugify(dev.name, `wled-${Date.now()}`);
         await api("/api/fixtures", {
           method: "POST",
           body: JSON.stringify({
@@ -1825,7 +1829,7 @@
       e.preventDefault();
       const fd = new FormData(e.target);
       const name = String(fd.get("name") || "").trim();
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || `node-${Date.now()}`;
+      const id = slugify(name, `node-${Date.now()}`);
       const role = String(fd.get("role") || "center");
       const posMap = { center: [0, -0.44], left: [-0.78, 0.02], right: [0.78, 0.02], halo: [0, 0.08], overhead: [0, 0.56], accent: [0, 0.3] };
       const [x, y] = posMap[role] || [0, 0];

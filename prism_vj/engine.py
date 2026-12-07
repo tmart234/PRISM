@@ -250,7 +250,7 @@ class PrismEngine:
             if cue.layer_opacities and self.state.auto_vj and self.config.audio_ai.vibe_steering:
                 for lid, op in cue.layer_opacities.items():
                     if lid not in self._manual_layer_overrides:
-                        self.renderer.update_layer(lid, {"opacity": op})
+                        self.renderer.set_layer_opacity_fast(lid, op)
             if cue.suggested_hue_shift is not None:
                 self.state.hue_shift = 0.92 * self.state.hue_shift + 0.08 * cue.suggested_hue_shift
 
@@ -318,7 +318,7 @@ class PrismEngine:
             "fps": self._actual_fps,
             "engine_mode": self.config.engine_mode,
             "audio": self._last_audio.to_telemetry(),
-            "music_context": self.audio_ai.context.to_dict(),
+            "music_context": self.audio_ai.context_dict,
             "conductor": self.conductor.status(),
             "state": asdict(self.state),
             "layers": [{"id": l.id, "opacity": round(l.opacity, 3), "enabled": l.enabled} for l in self.renderer.layers],
@@ -335,6 +335,18 @@ class PrismEngine:
                     seen.append(z)
         return seen
 
+    def get_fixture_stats(
+        self,
+        fx: FixtureConfig,
+        ctrl_map: dict[str, ControllerConfig] | None = None,
+    ) -> dict[str, object]:
+        """Resolve stream stats for a fixture (delegating to its patched controller when attached)."""
+        cmap = ctrl_map if ctrl_map is not None else {c.id: c for c in self.config.controllers}
+        if fx.controller_id and fx.controller_id in cmap:
+            c = cmap[fx.controller_id]
+            return self.output.get_stats(c.id, c.protocol)
+        return self.output.get_stats(fx.id, fx.protocol)
+
     def get_full_state(self) -> dict[str, Any]:
         """Complete state snapshot for initial UI hydration and REST queries."""
         ctrl_map = {c.id: c for c in self.config.controllers}
@@ -348,11 +360,7 @@ class PrismEngine:
         fixtures_out = []
         for fx in self.config.fixtures:
             item = fx.model_dump(mode="json")
-            if fx.controller_id and fx.controller_id in ctrl_map:
-                c = ctrl_map[fx.controller_id]
-                item["stats"] = self.output.get_stats(c.id, c.protocol)
-            else:
-                item["stats"] = self.output.get_stats(fx.id, fx.protocol)
+            item["stats"] = self.get_fixture_stats(fx, ctrl_map)
             item["effective_zones"] = list(fx.effective_zones())
             fixtures_out.append(item)
 
@@ -368,7 +376,7 @@ class PrismEngine:
             "audio_live_error": self.audio.live_error,
             "audio_devices": list_audio_input_devices(),
             "audio": self._last_audio.to_telemetry(),
-            "music_context": self.audio_ai.context.to_dict(),
+            "music_context": self.audio_ai.context_dict,
             "conductor": self.conductor.status(),
             "controllers": controllers_out,
             "fixtures": fixtures_out,

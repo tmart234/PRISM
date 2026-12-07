@@ -422,11 +422,17 @@ class MusicContextAnalyzer:
         self._neural = _NeuralBackbone(models_path, prefer=config.backend) if config.backend != "dsp" else None
         if self._neural and self._neural.ready:
             self._context.backend = str(self._neural.backend_name)
+        self._context_dict: dict[str, Any] = self._context.to_dict()
 
     @property
     def context(self) -> MusicContext:
         with self._lock:
             return self._context
+
+    @property
+    def context_dict(self) -> dict[str, Any]:
+        with self._lock:
+            return self._context_dict
 
     @property
     def backend_name(self) -> str:
@@ -527,6 +533,7 @@ class MusicContextAnalyzer:
                 novelty=raw_ctx.novelty,
                 confidence=raw_ctx.confidence,
             )
+            self._context_dict = self._context.to_dict()
             return self._context
 
     def _from_neural(

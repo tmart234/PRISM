@@ -8,8 +8,11 @@ router, and LedFx. Preserves legacy ``/ledfx/*`` OSC paths alongside modern ``/p
 from __future__ import annotations
 
 import asyncio
+import fnmatch
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
+
+from .osc_out import decode_osc_packet
 
 if TYPE_CHECKING:
     from .engine import PrismEngine
@@ -17,8 +20,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class _OscUdpProtocol(asyncio.DatagramProtocol):
+    def __init__(self, on_packet: Callable[[bytes], None]) -> None:
+        self._on_packet = on_packet
+
+    def datagram_received(self, data: bytes, _addr: tuple[str, int]) -> None:
+        self._on_packet(data)
+
+
 class PrismOSCServer:
-    """Async UDP OSC listener wired directly into ``PrismEngine``."""
+    """Zero-dependency async UDP OSC 1.0 listener wired directly into ``PrismEngine``."""
 
     def __init__(self, engine: PrismEngine, host: str = "0.0.0.0", port: int = 8000) -> None:
         self.engine = engine
@@ -27,45 +38,60 @@ class PrismOSCServer:
         self._transport: asyncio.BaseTransport | None = None
         self.running: bool = False
         self.last_message: str | None = None
+        self._exact_routes: dict[str, Callable[..., None]] = {}
+        self._pattern_routes: list[tuple[str, Callable[..., None]]] = []
+        self._register_routes()
+
+    def _register_routes(self) -> None:
+        exact: dict[str, Callable[..., None]] = {
+            "/prism/brightness": self._on_brightness,
+            "/prism/speed": self._on_speed,
+            "/prism/reactivity": self._on_reactivity,
+            "/prism/trail": self._on_trail,
+            "/prism/hue_shift": self._on_hue_shift,
+            "/prism/xy": self._on_xy,
+            "/prism/bpm/tap": self._on_tap,
+            "/prism/auto_vj": self._on_auto_vj,
+            "/prism/locator/pixel": self._on_locator_pixel,
+            # Legacy TouchOSC paths from original pi_5_ledfx repo
+            "/ledfx/master/brightness": self._on_brightness,
+            "/ledfx/bass/reactivity": self._on_reactivity,
+            "/ledfx/mid/reactivity": self._on_reactivity,
+            "/ledfx/high/reactivity": self._on_reactivity,
+            "/ledfx/effect/speed": self._on_speed,
+            "/ledfx/effect/blur": self._on_trail,
+        }
+        patterns: list[tuple[str, Callable[..., None]]] = [
+            ("/prism/program/*", self._on_program),
+            ("/prism/palette/*", self._on_palette),
+            ("/prism/fx/*", self._on_fx),
+            ("/prism/layer/*/opacity", self._on_layer_opacity),
+            ("/prism/layer/*/enabled", self._on_layer_enabled),
+        ]
+        self._exact_routes = exact
+        self._pattern_routes = patterns
+
+    def handle_datagram(self, data: bytes) -> None:
+        """Decode an OSC 1.0 packet or `#bundle` and dispatch every matching message."""
+        for address, args in decode_osc_packet(data):
+            handler = self._exact_routes.get(address)
+            if handler is not None:
+                handler(address, *args)
+                continue
+            for pattern, pat_handler in self._pattern_routes:
+                if fnmatch.fnmatchcase(address, pattern):
+                    pat_handler(address, *args)
+                    break
 
     async def start(self) -> bool:
         try:
-            from pythonosc.dispatcher import Dispatcher  # type: ignore[import-untyped]
-            from pythonosc.osc_server import AsyncIOOSCUDPServer  # type: ignore[import-untyped]
-        except ImportError:
-            logger.info("python-osc not installed; OSC server disabled")
-            return False
-
-        disp = Dispatcher()
-        disp.map("/prism/brightness", self._on_brightness)
-        disp.map("/prism/speed", self._on_speed)
-        disp.map("/prism/reactivity", self._on_reactivity)
-        disp.map("/prism/trail", self._on_trail)
-        disp.map("/prism/hue_shift", self._on_hue_shift)
-        disp.map("/prism/xy", self._on_xy)
-        disp.map("/prism/program/*", self._on_program)
-        disp.map("/prism/palette/*", self._on_palette)
-        disp.map("/prism/fx/*", self._on_fx)
-        disp.map("/prism/bpm/tap", self._on_tap)
-        disp.map("/prism/auto_vj", self._on_auto_vj)
-        disp.map("/prism/layer/*/opacity", self._on_layer_opacity)
-        disp.map("/prism/layer/*/enabled", self._on_layer_enabled)
-        disp.map("/prism/locator/pixel", self._on_locator_pixel)
-
-        # Legacy TouchOSC paths from original pi_5_ledfx repo
-        disp.map("/ledfx/master/brightness", self._on_brightness)
-        disp.map("/ledfx/bass/reactivity", self._on_reactivity)
-        disp.map("/ledfx/mid/reactivity", self._on_reactivity)
-        disp.map("/ledfx/high/reactivity", self._on_reactivity)
-        disp.map("/ledfx/effect/speed", self._on_speed)
-        disp.map("/ledfx/effect/blur", self._on_trail)
-
-        try:
             loop = asyncio.get_running_loop()
-            server = AsyncIOOSCUDPServer((self.host, self.port), disp, loop)
-            self._transport, _ = await server.create_serve_endpoint()
+            self._transport, _ = await loop.create_datagram_endpoint(
+                lambda: _OscUdpProtocol(self.handle_datagram),
+                local_addr=(self.host, self.port),
+            )
             self.running = True
-            logger.info("OSC server listening on udp://%s:%d", self.host, self.port)
+            logger.info("OSC server listening on udp://%s:%d (zero-dep OSC 1.0)", self.host, self.port)
             return True
         except OSError as exc:
             logger.warning("Could not bind OSC UDP port %d: %s", self.port, exc)

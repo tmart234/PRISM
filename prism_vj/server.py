@@ -370,14 +370,14 @@ def create_app(
     @app.get("/api/fixtures")
     async def list_fixtures() -> dict[str, Any]:
         ctrl_map = {c.id: c for c in engine.config.controllers}
-        out = []
-        for fx in engine.config.fixtures:
-            stats = (
-                engine.output.get_stats(fx.controller_id, ctrl_map[fx.controller_id].protocol)
-                if fx.controller_id and fx.controller_id in ctrl_map
-                else engine.output.get_stats(fx.id, fx.protocol)
-            )
-            out.append({**fx.model_dump(mode="json"), "stats": stats, "effective_zones": list(fx.effective_zones())})
+        out = [
+            {
+                **fx.model_dump(mode="json"),
+                "stats": engine.get_fixture_stats(fx, ctrl_map),
+                "effective_zones": list(fx.effective_zones()),
+            }
+            for fx in engine.config.fixtures
+        ]
         return {"fixtures": out, "geometries": engine.renderer.get_geometries_preview(max_samples=64)}
 
     @app.post("/api/fixtures")

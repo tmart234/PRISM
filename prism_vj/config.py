@@ -26,6 +26,53 @@ PROTOCOL_DEFAULT_PORTS: dict[ProtocolKind, int] = {
     "artnet": 6454,
 }
 
+
+def pixel_format_bpp(pixel_format: str) -> int:
+    """Return wire bytes-per-pixel (4 for RGBW/GRBW, 3 for RGB/GRB/BGR)."""
+    return 4 if pixel_format in ("rgbw", "grbw") else 3
+
+
+def normalize_base_url(url: str) -> str:
+    """Normalize a host/URL string to an ``http(s)://...`` base URL without trailing slash."""
+    base = url.strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = "http://" + base
+    return base
+
+
+def infer_hardware_kind(
+    name: str,
+    led_count: int = 144,
+    bus_count: int = 1,
+    description: str = "",
+    *,
+    fallback_by_leds: bool = False,
+) -> HardwareKind:
+    """Heuristically identify QuinLED Dig2Go, Dig-Next-2, Dig-Quad, Dig-Octa, Dig-Uno, or custom WLED."""
+    text = f"{name} {description}".lower()
+    if "dig2go" in text or "dig-2go" in text or "dig_2go" in text or "dig-2-go" in text:
+        return "dig2go"
+    if "octa" in text or bus_count >= 8:
+        return "dig-octa"
+    if "next" in text or "dig-2-next" in text or "dignext" in text or "dig-next" in text:
+        return "dig-next-2"
+    if "quad" in text or bus_count >= 4:
+        return "dig-quad"
+    if "uno" in text:
+        return "dig-uno"
+    if bus_count == 2 and led_count >= 200:
+        return "dig-next-2"
+    if fallback_by_leds:
+        if led_count <= 160:
+            return "dig2go"
+        if led_count <= 400:
+            return "dig-next-2"
+        if led_count <= 800:
+            return "dig-quad"
+        return "dig-octa" if led_count <= 2400 else "custom"
+    return "custom"
+
+
 HARDWARE_PROFILES: dict[str, dict[str, object]] = {
     "dig2go": {
         "label": "QuinLED Dig2Go",
@@ -190,9 +237,9 @@ class LayerConfig(BaseModel):
 
 
 class LedFxConfig(BaseModel):
-    """Connection settings for the local/LAN LedFx instance."""
+    """Optional connection settings for an external LedFx 2.x daemon (disabled by default in v3)."""
 
-    enabled: bool = True
+    enabled: bool = False
     base_url: str = "http://127.0.0.1:8888"
     auto_sync_wled: bool = False
     auto_push_scene_pack: bool = False

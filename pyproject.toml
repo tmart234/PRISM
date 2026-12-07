@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 audio = ["sounddevice>=0.4.7"]
-network = ["zeroconf>=0.132.0", "python-osc>=1.8.3"]
+network = ["zeroconf>=0.132.0"]
 ai = ["onnxruntime>=1.18.0"]
 media = ["pillow>=10.0.0"]
 midi = ["mido>=1.3.0", "python-rtmidi>=1.5.0"]
@@ -29,7 +29,6 @@ ledfx = ["ledfx>=2.0.100"]
 all = [
     "sounddevice>=0.4.7",
     "zeroconf>=0.132.0",
-    "python-osc>=1.8.3",
     "pillow>=10.0.0",
 ]
 dev = ["pytest>=8.0.0", "pillow>=10.0.0"]

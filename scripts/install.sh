@@ -6,8 +6,9 @@
 #  Avahi mDNS (prism-vj.local), and systemd services.
 #
 #  USAGE:
-#    ./scripts/install.sh              # Install PRISM VJ + LedFx
-#    ./scripts/install.sh --no-ledfx   # Install PRISM VJ only (ultra-light 1GB RAM)
+#    ./scripts/install.sh              # Install PRISM VJ v3 (lean native ELM + AI)
+#    ./scripts/install.sh --with-ai    # Also install ONNX Runtime + discogs-effnet models
+#    ./scripts/install.sh --with-ledfx # Also install optional LedFx 2.x daemon
 # ==============================================================================
 set -euo pipefail
 
@@ -16,13 +17,14 @@ if [ "${EUID}" -eq 0 ]; then
   exit 1
 fi
 
-INSTALL_LEDFX=true
+INSTALL_LEDFX=false
 INSTALL_AI=false
 for arg in "$@"; do
   case "$arg" in
+    --with-ledfx) INSTALL_LEDFX=true ;;
     --no-ledfx) INSTALL_LEDFX=false ;;
     --with-ai) INSTALL_AI=true ;;
-    *) echo "Unknown flag: $arg (supported: --no-ledfx, --with-ai)"; exit 1 ;;
+    *) echo "Unknown flag: $arg (supported: --with-ai, --with-ledfx, --no-ledfx)"; exit 1 ;;
   esac
 done
 
