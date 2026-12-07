@@ -1,8 +1,8 @@
-"""Built-in OSC / TouchOSC UDP controller bridge for PRISM VJ.
+"""Built-in OSC / TouchOSC UDP controller bridge for PRISM VJ v3.
 
 Replaces the legacy ``osc_to_midi_bridge.py`` (which required ALSA virtual MIDI drivers)
-with direct low-latency async control over both PRISM's Native DDP engine and LedFx.
-Preserves legacy ``/ledfx/*`` OSC paths alongside modern ``/prism/*`` paths.
+with direct low-latency async control over PRISM's ELM multi-layer engine, DDP/sACN/Art-Net
+router, and LedFx. Preserves legacy ``/ledfx/*`` OSC paths alongside modern ``/prism/*`` paths.
 """
 
 from __future__ import annotations
@@ -41,12 +41,16 @@ class PrismOSCServer:
         disp.map("/prism/speed", self._on_speed)
         disp.map("/prism/reactivity", self._on_reactivity)
         disp.map("/prism/trail", self._on_trail)
+        disp.map("/prism/hue_shift", self._on_hue_shift)
         disp.map("/prism/xy", self._on_xy)
         disp.map("/prism/program/*", self._on_program)
         disp.map("/prism/palette/*", self._on_palette)
         disp.map("/prism/fx/*", self._on_fx)
         disp.map("/prism/bpm/tap", self._on_tap)
         disp.map("/prism/auto_vj", self._on_auto_vj)
+        disp.map("/prism/layer/*/opacity", self._on_layer_opacity)
+        disp.map("/prism/layer/*/enabled", self._on_layer_enabled)
+        disp.map("/prism/locator/pixel", self._on_locator_pixel)
 
         # Legacy TouchOSC paths from original pi_5_ledfx repo
         disp.map("/ledfx/master/brightness", self._on_brightness)
@@ -86,6 +90,16 @@ class PrismOSCServer:
         except (TypeError, ValueError):
             return None
 
+    def _resolve_layer_id(self, token: str) -> str | None:
+        if token.isdigit():
+            idx = int(token)
+            if 0 <= idx < len(self.engine.renderer.layers):
+                return self.engine.renderer.layers[idx].id
+        for layer in self.engine.renderer.layers:
+            if layer.id == token:
+                return layer.id
+        return None
+
     def _on_brightness(self, address: str, *args: Any) -> None:
         self._record(address, args)
         val = self._float01(args)
@@ -109,6 +123,12 @@ class PrismOSCServer:
         val = self._float01(args)
         if val is not None:
             self.engine.update_control(trail=val * 0.85)
+
+    def _on_hue_shift(self, address: str, *args: Any) -> None:
+        self._record(address, args)
+        val = self._float01(args)
+        if val is not None:
+            self.engine.update_control(hue_shift=(val - 0.5) * 360.0)
 
     def _on_xy(self, address: str, *args: Any) -> None:
         self._record(address, args)
@@ -154,3 +174,25 @@ class PrismOSCServer:
         self._record(address, args)
         if args:
             self.engine.update_control(auto_vj=bool(float(args[0]) > 0.5))
+
+    def _on_layer_opacity(self, address: str, *args: Any) -> None:
+        self._record(address, args)
+        parts = address.strip("/").split("/")
+        if len(parts) >= 4:
+            lid = self._resolve_layer_id(parts[2])
+            val = self._float01(args)
+            if lid and val is not None:
+                self.engine.update_layer(lid, {"opacity": val})
+
+    def _on_layer_enabled(self, address: str, *args: Any) -> None:
+        self._record(address, args)
+        parts = address.strip("/").split("/")
+        if len(parts) >= 4 and args:
+            lid = self._resolve_layer_id(parts[2])
+            if lid:
+                self.engine.update_layer(lid, {"enabled": bool(float(args[0]) > 0.5)})
+
+    def _on_locator_pixel(self, address: str, *args: Any) -> None:
+        self._record(address, args)
+        if args:
+            self.engine.renderer.locator.configure(active=True, mode="pixel", pixel_index=int(float(args[0])))

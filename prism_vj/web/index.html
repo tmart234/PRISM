@@ -6,8 +6,8 @@
   <meta name="theme-color" content="#090a0d" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="description" content="PRISM VJ — Mobile IP-streaming WLED and LedFx lighting console for Radxa Zero 3W and Raspberry Pi 5." />
-  <title>PRISM VJ — Mobile Light Console</title>
+  <meta name="description" content="PRISM VJ v3 — Open-Source ELM Pixel Mapper & Real-Time AI Music-Context Lighting Console for Radxa Zero 3W, Raspberry Pi 5, and QuinLED." />
+  <title>PRISM VJ — Open-Source ELM &amp; AI Light Console</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,7 +21,7 @@
       <div class="brand-cluster">
         <span class="status-led" id="wsStatusLed" title="WebSocket status"></span>
         <h1>PRISM</h1>
-        <span class="brand-sub">VJ / DDP</span>
+        <span class="brand-sub">ELM / AI VJ</span>
       </div>
 
       <div class="mode-switch" role="group" aria-label="Streaming engine mode">
@@ -31,9 +31,12 @@
       </div>
 
       <div class="header-actions">
-        <button class="chip-toggle" id="btnAutoVj" aria-pressed="true" title="Toggle Auto-VJ Conductor">
+        <button class="chip-toggle" id="btnAutoVj" aria-pressed="true" title="Toggle Semantic AI Director">
           <span class="chip-dot"></span>
-          AUTO
+          AI VJ
+        </button>
+        <button class="chip-toggle" id="btnMapDrag" aria-pressed="false" title="Drag fixtures directly on the Stage Canvas">
+          MAP
         </button>
         <button class="chip-toggle" id="btnCinema" aria-pressed="false" title="Expand Stage Visualizer">
           STAGE
@@ -41,22 +44,23 @@
       </div>
     </header>
 
-    <!-- Entrancing Live Spatial Stage Chamber -->
-    <section class="stage-chamber" id="stageChamber" aria-label="Live WLED spatial stage preview">
+    <!-- Entrancing Live 2D/3D ELM Spatial Stage Chamber -->
+    <section class="stage-chamber" id="stageChamber" aria-label="Live ELM spatial stage preview">
       <canvas id="stageCanvas"></canvas>
 
       <div class="stage-hud-top">
         <div class="hud-readout">
-          <span class="hud-label">PROGRAM</span>
-          <span class="hud-value" id="hudProgram">Abyssal Aurora</span>
+          <span class="hud-label">PROGRAM · VIBE</span>
+          <span class="hud-value"><span id="hudProgram">Abyssal Aurora</span> <small class="hud-vibe-pill" id="hudVibe">DARK</small></span>
         </div>
         <div class="hud-center-meta">
           <span class="state-tag" id="hudEnergyState">GROOVE</span>
           <span class="hud-mono" id="hudPhrase">BAR 01/16</span>
+          <span class="hud-key-pill hud-mono" id="hudKey">KEY A</span>
         </div>
         <div class="hud-readout hud-right">
-          <span class="hud-label">TEMPO</span>
-          <span class="hud-value hud-mono"><span id="hudBpm">126.0</span> <small>BPM</small></span>
+          <span class="hud-label" id="hudClockLabel">TEMPO</span>
+          <span class="hud-value hud-mono"><span id="hudBpm">128.0</span> <small>BPM</small></span>
         </div>
       </div>
 
@@ -64,7 +68,9 @@
         <div class="hud-mini-group">
           <span class="hud-mono" id="hudFps">60 FPS</span>
           <span class="hud-sep">·</span>
-          <span class="hud-mono" id="hudNodes">5 NODES</span>
+          <span class="hud-mono" id="hudNodes">5 PROPS</span>
+          <span class="hud-sep">·</span>
+          <span class="hud-mono" id="hudGenre">TECHNO</span>
           <span class="hud-sep">·</span>
           <span class="hud-mono" id="hudAudioSrc">SYNTH</span>
         </div>
@@ -132,10 +138,46 @@
                 </button>
                 <button class="perf-pad" id="padTap" data-pad="tap">
                   <span class="pad-name">TAP BPM</span>
-                  <span class="pad-sub" id="tapBpmSub">126.0</span>
+                  <span class="pad-sub" id="tapBpmSub">128.0</span>
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- Live AI Music Context & Instrument Brain -->
+        <div class="surface-module ai-context-module">
+          <div class="module-head">
+            <span class="module-title">AI MUSIC CONTEXT · REAL-TIME VIBE BRAIN</span>
+            <span class="conn-badge online" id="aiBackendBadge">DSP HEURISTIC</span>
+          </div>
+          <div class="ai-telemetry-grid">
+            <div class="ai-vibe-summary">
+              <div class="ai-stat-row">
+                <div>
+                  <span class="field-label">GENRE</span>
+                  <strong class="ai-big-val" id="aiGenreVal">TECHNO</strong>
+                  <div class="hud-mono ai-sub-val" id="aiRawGenre">Deep Techno</div>
+                </div>
+                <div>
+                  <span class="field-label">VIBE / MOOD</span>
+                  <strong class="ai-big-val" id="aiVibeVal">DARK HYPNOTIC</strong>
+                  <div class="hud-mono ai-sub-val" id="aiValenceArousal">VAL 0.38 · ARO 0.65</div>
+                </div>
+              </div>
+              <div class="hpss-bar-wrap">
+                <div class="fader-top">
+                  <span>HPSS: PERCUSSIVE vs HARMONIC</span>
+                  <span class="hud-mono" id="aiHpssText">50% / 50%</span>
+                </div>
+                <div class="hpss-track">
+                  <div class="hpss-perc" id="aiHpssPerc" style="width: 50%"></div>
+                </div>
+              </div>
+              <div class="ai-pill-row" id="aiActiveInstPills"></div>
+            </div>
+
+            <div class="inst-bars" id="aiInstrumentBars"></div>
           </div>
         </div>
 
@@ -143,7 +185,7 @@
         <div class="surface-module strip-module">
           <div class="module-head">
             <span class="module-title">PROGRAMS</span>
-            <span class="module-meta">SPATIAL DDP</span>
+            <span class="module-meta">3D SPATIAL FIELDS</span>
           </div>
           <div class="cue-rail" id="quickPrograms"></div>
         </div>
@@ -157,7 +199,215 @@
         </div>
       </section>
 
-      <!-- TAB 2: SCENES & LEDFX -->
+      <!-- TAB 2: ELM STAGE (LAYERS + MAPPER + CAMERA AUTO-MAP) -->
+      <section class="tab-panel" id="panel-elm" data-tab="elm">
+        <div class="two-col-grid">
+          <!-- Multi-Layer ELM Compositor Mixer -->
+          <div class="surface-module">
+            <div class="module-head">
+              <span class="module-title">ELM MULTI-LAYER COMPOSITOR</span>
+              <button class="action-btn accent-btn" id="btnAddLayer">+ ADD LAYER</button>
+            </div>
+            <div class="layer-stack" id="layerStack"></div>
+
+            <div class="sub-section">
+              <div class="sub-head">
+                <span>2D MEDIA / GIF STAGE CLIPS</span>
+                <label class="mini-btn upload-label">
+                  + UPLOAD IMG / GIF
+                  <input type="file" id="inputMediaUpload" accept="image/*" class="hidden" />
+                </label>
+              </div>
+              <div class="media-rail" id="mediaClipList">
+                <p class="empty-note">Upload a PNG, JPG, or animated GIF to pixel-map directly across your LEDs.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Interactive 2D/3D Fixture Transform & Patch Inspector -->
+          <div class="rig-side-stack">
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">STAGE MAPPER &amp; PATCH INSPECTOR</span>
+                <div style="display:flex;gap:5px;">
+                  <label class="mini-btn upload-label">
+                    STAGE PHOTO
+                    <input type="file" id="inputBackdropUpload" accept="image/*" class="hidden" />
+                  </label>
+                  <button class="mini-btn" id="btnClearBackdrop">CLEAR</button>
+                </div>
+              </div>
+
+              <div class="inline-form">
+                <select id="selectMapFixture" class="text-input"></select>
+                <button class="action-btn" id="btnToggleLocator">LOCATE LED</button>
+              </div>
+
+              <div class="locator-bar hidden" id="locatorControls">
+                <div class="action-row" style="margin-bottom:6px;">
+                  <button class="mini-btn" data-loc-mode="chase">COMET CHASE</button>
+                  <button class="mini-btn" data-loc-mode="rgb_ends">RGB THIRDS</button>
+                  <button class="mini-btn" data-loc-mode="pixel">SCRUB PIXEL</button>
+                  <button class="mini-btn danger-btn" id="btnStopLocator">STOP</button>
+                </div>
+                <label class="fader-item">
+                  <div class="fader-top"><span>Physical Pixel Cursor</span><span class="hud-mono" id="valLocatorPixel">#0</span></div>
+                  <input type="range" id="sliderLocatorPixel" class="tactile-slider" min="0" max="300" value="0" />
+                </label>
+              </div>
+
+              <div class="form-grid" id="mapInspectorFields">
+                <label>
+                  <span>Shape</span>
+                  <select id="mapShape" class="text-input">
+                    <option value="bar">Bar</option>
+                    <option value="column">Column / Wing</option>
+                    <option value="arc">Arch</option>
+                    <option value="ring">Ring / Halo</option>
+                    <option value="strip">Strip</option>
+                    <option value="matrix">2D Matrix (Grid)</option>
+                    <option value="polyline">Polyline Vector</option>
+                    <option value="custom">Custom / Camera Map</option>
+                  </select>
+                </label>
+                <label>
+                  <span>QuinLED Controller</span>
+                  <select id="mapController" class="text-input"></select>
+                </label>
+                <label><span>Start Pixel Offset</span><input type="number" id="mapStartPixel" class="text-input hud-mono" min="0" max="16384" value="0" /></label>
+                <label><span>Zones (comma sep)</span><input type="text" id="mapZones" class="text-input hud-mono" placeholder="wings, bass" /></label>
+                <label><span>X (-2..2)</span><input type="number" id="mapX" step="0.02" class="text-input hud-mono" /></label>
+                <label><span>Y (-2..2)</span><input type="number" id="mapY" step="0.02" class="text-input hud-mono" /></label>
+                <label><span>Z Depth (-2..2)</span><input type="number" id="mapZ" step="0.02" class="text-input hud-mono" /></label>
+                <label><span>Angle (deg)</span><input type="number" id="mapAngle" step="1" class="text-input hud-mono" /></label>
+                <label><span>Length</span><input type="number" id="mapLength" step="0.02" min="0.05" max="4" class="text-input hud-mono" /></label>
+                <label><span>Matrix W × H</span>
+                  <div style="display:flex;gap:4px;">
+                    <input type="number" id="mapMatW" placeholder="W" min="0" max="256" class="text-input hud-mono" />
+                    <input type="number" id="mapMatH" placeholder="H" min="0" max="256" class="text-input hud-mono" />
+                  </div>
+                </label>
+              </div>
+              <div class="form-footer">
+                <label class="checkbox-label"><input type="checkbox" id="mapReverse" /> Reverse Pixel Order</label>
+                <button class="action-btn accent-btn" id="btnApplyMapTransform">APPLY PATCH</button>
+              </div>
+            </div>
+
+            <!-- Phone Camera Gray-Code Auto-Mapper -->
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">CAMERA GRAY-CODE AUTO-MAPPER</span>
+                <span class="conn-badge" id="graycodeStatusBadge">IDLE</span>
+              </div>
+              <p class="empty-note" style="margin-top:0;margin-bottom:8px;">
+                Point your phone camera at an irregular LED prop. PRISM flashes binary Gray-code bit planes over DDP/sACN to extract exact 2D LED coordinates automatically.
+              </p>
+              <div class="action-row">
+                <button class="action-btn accent-btn" id="btnStartGrayCode">START AUTO-MAP</button>
+                <button class="action-btn" id="btnCaptureGrayStep" disabled>CAPTURE STEP</button>
+                <button class="action-btn" id="btnDecodeGrayCode" disabled>DECODE &amp; APPLY</button>
+                <button class="mini-btn danger-btn" id="btnStopGrayCode">CANCEL</button>
+              </div>
+              <video id="grayCameraPreview" class="gray-video hidden" autoplay playsinline muted></video>
+              <div class="hud-mono" id="graycodeInfo" style="margin-top:6px;">Select a prop above and click Start Auto-Map.</div>
+            </div>
+
+            <!-- Open-Source xLights XML Layout & Native FSEQ v1/v2 Deck -->
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">XLIGHTS LAYOUT &amp; .FSEQ DECK</span>
+                <span class="conn-badge" id="xlightsStatusBadge">IDLE</span>
+              </div>
+              <p class="empty-note" style="margin-top:0;margin-bottom:8px;">
+                Import <code>xlights_rgbeffects.xml</code> (+ optional <code>xlights_networks.xml</code>) or export your PRISM stage back to xLights. Play <code>.fseq</code> v1/v2 sequences natively at 60 FPS — no FPP required.
+              </p>
+              <div class="action-row">
+                <label class="action-btn accent-btn upload-label" title="Select xlights_rgbeffects.xml and optionally xlights_networks.xml together">
+                  IMPORT XLIGHTS XML
+                  <input type="file" id="inputImportXlightsXml" accept=".xml,text/xml,application/xml" multiple class="hidden" />
+                </label>
+                <button class="action-btn" id="btnExportXlightsXml">EXPORT XLIGHTS XML</button>
+              </div>
+              <label class="checkbox-label" style="margin-bottom:10px;">
+                <input type="checkbox" id="chkXlightsImportSim" checked />
+                Import xLights controllers in Simulated Preview mode on Mac (Push converts to Live IP)
+              </label>
+
+              <div class="sub-section">
+                <div class="sub-head">
+                  <span>NATIVE .FSEQ SEQUENCE PLAYER</span>
+                  <label class="mini-btn upload-label">
+                    + UPLOAD .FSEQ
+                    <input type="file" id="inputUploadFseq" accept=".fseq,application/octet-stream" class="hidden" />
+                  </label>
+                </div>
+                <div class="inline-form">
+                  <select id="selectFseqSequence" class="text-input"></select>
+                  <button class="mini-btn danger-btn" id="btnDeleteFseq">DEL</button>
+                </div>
+                <div class="action-row">
+                  <button class="action-btn accent-btn" id="btnFseqPlay">PLAY</button>
+                  <button class="action-btn" id="btnFseqPause">PAUSE</button>
+                  <button class="mini-btn danger-btn" id="btnFseqStop">STOP</button>
+                  <button class="mini-btn" id="btnFseqLoop" aria-pressed="true">LOOP: ON</button>
+                </div>
+                <label class="fader-item">
+                  <div class="fader-top">
+                    <span>Timeline Scrub</span>
+                    <span class="hud-mono" id="valFseqTime">0.0s / 0.0s · F 0/0</span>
+                  </div>
+                  <input type="range" id="sliderFseqSeek" class="tactile-slider" min="0" max="1000" value="0" />
+                </label>
+                <div class="form-grid" style="margin-top:8px;">
+                  <label>
+                    <span>AI Blend Mode</span>
+                    <select id="selectFseqBlend" class="text-input">
+                      <option value="normal">NORMAL (Replace)</option>
+                      <option value="add">ADD (Overlay on AI)</option>
+                      <option value="screen">SCREEN</option>
+                      <option value="max">MAX</option>
+                      <option value="multiply">MULTIPLY</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>FSEQ Opacity (<span class="hud-mono" id="valFseqOpacity">100%</span>)</span>
+                    <input type="range" id="sliderFseqOpacity" class="tactile-slider" min="0" max="100" value="100" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Mac <-> Radxa Portable Show Bundle Sync -->
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">MAC ↔ RADXA SHOW BUNDLE SYNC</span>
+                <span class="conn-badge">PORTABLE .PRISM</span>
+              </div>
+              <p class="empty-note" style="margin-top:0;margin-bottom:8px;">
+                Map &amp; test your 2D/3D stage, QuinLED patches, media GIFs &amp; xLights <code>.fseq</code> sequences on your Mac, then export or push everything live to your headless Radxa Zero 3W.
+              </p>
+              <div class="action-row">
+                <button class="action-btn" id="btnExportShow">EXPORT .PRISM.JSON</button>
+                <label class="action-btn upload-label">
+                  IMPORT .PRISM.JSON
+                  <input type="file" id="inputImportShow" accept=".json,.prism,application/json" class="hidden" />
+                </label>
+              </div>
+              <div class="inline-form">
+                <input type="url" id="inputRadxaPushUrl" class="text-input hud-mono" value="http://prism-vj.local:8080" placeholder="http://prism-vj.local:8080 or 192.168.4.1:8080" aria-label="Target Radxa URL" />
+                <button class="action-btn accent-btn" id="btnPushToRadxa">PUSH TO RADXA</button>
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" id="chkPushConvertLive" checked />
+                Convert simulated preview props to Live IP on target Radxa
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: SCENES & LEDFX -->
       <section class="tab-panel" id="panel-scenes" data-tab="scenes">
         <div class="two-col-grid">
           <!-- Sculpting Parameters -->
@@ -182,6 +432,10 @@
               <label class="fader-item">
                 <div class="fader-top"><span>LED Gamma Depth</span><span class="hud-mono" id="valGamma">1.9</span></div>
                 <input type="range" id="sliderGamma" class="tactile-slider" min="10" max="28" value="19" />
+              </label>
+              <label class="fader-item">
+                <div class="fader-top"><span>Global Hue Shift</span><span class="hud-mono" id="valHueShift">0°</span></div>
+                <input type="range" id="sliderHueShift" class="tactile-slider" min="-180" max="180" value="0" />
               </label>
               <label class="fader-item">
                 <div class="fader-top"><span>Auto-VJ Tempo Evolution</span><span class="hud-mono" id="valAggression">55%</span></div>
@@ -229,98 +483,151 @@
         <!-- Full Program Library -->
         <div class="surface-module">
           <div class="module-head">
-            <span class="module-title">GENERATIVE PROGRAM LIBRARY</span>
-            <span class="module-meta">8 SPATIAL ENGINES</span>
+            <span class="module-title">GENERATIVE PROGRAM &amp; 2D SHADER LIBRARY</span>
+            <span class="module-meta">8 SPATIAL + 6 SHADERS</span>
           </div>
           <div class="program-cards" id="programLibrary"></div>
         </div>
       </section>
 
-      <!-- TAB 3: RIG (WLED & AUDIO) -->
+      <!-- TAB 4: RIG (CONTROLLERS, FIXTURES, AUDIO AI & SHOW CONTROL) -->
       <section class="tab-panel" id="panel-rig" data-tab="rig">
         <div class="two-col-grid">
-          <!-- WLED IP Nodes Manager -->
-          <div class="surface-module">
-            <div class="module-head">
-              <span class="module-title">WLED IP FIXTURES (DDP 4048)</span>
-              <button class="action-btn accent-btn" id="btnDiscoverWled">AUTO-DISCOVER</button>
-            </div>
-
-            <div class="inline-form">
-              <input type="text" id="inputProbeIp" class="text-input hud-mono" placeholder="Probe WLED IP (e.g. 192.168.4.21)" aria-label="WLED IP address" />
-              <button class="action-btn" id="btnProbeWled">PROBE &amp; ADD</button>
-            </div>
-
-            <div class="fixture-list" id="fixtureList"></div>
-
-            <details class="add-fixture-drawer">
-              <summary>+ Add Manual WLED Node (Dig2Go / Dig-Next-2 / Custom)</summary>
-              <form id="formAddFixture" class="fixture-form">
-                <div class="form-grid">
-                  <label><span>Name</span><input type="text" name="name" required placeholder="Stage Totem" class="text-input" /></label>
-                  <label><span>IP Address</span><input type="text" name="host" required placeholder="192.168.4.30" class="text-input hud-mono" /></label>
-                  <label><span>LED Count</span><input type="number" name="led_count" value="144" min="1" max="2048" class="text-input hud-mono" /></label>
-                  <label>
-                    <span>Hardware</span>
-                    <select name="hardware" class="text-input">
-                      <option value="dig2go">QuinLED Dig2Go (USB-C 5V)</option>
-                      <option value="dig-next-2">QuinLED Dig-Next-2 (5-48V)</option>
-                      <option value="dig-quad">QuinLED Dig-Quad</option>
-                      <option value="dig-uno">QuinLED Dig-Uno</option>
-                      <option value="custom">Custom ESP32 WLED</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Shape</span>
-                    <select name="shape" class="text-input">
-                      <option value="bar">Horizontal Bar</option>
-                      <option value="column">Vertical Wing / Column</option>
-                      <option value="arc">Overhead Arch</option>
-                      <option value="ring">Ring / Halo</option>
-                      <option value="strip">Strip</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Stage Role</span>
-                    <select name="role" class="text-input">
-                      <option value="center">Center</option>
-                      <option value="left">Left</option>
-                      <option value="right">Right</option>
-                      <option value="halo">Halo</option>
-                      <option value="overhead">Overhead</option>
-                      <option value="accent">Accent</option>
-                    </select>
-                  </label>
-                </div>
-                <div class="form-footer">
-                  <label class="checkbox-label"><input type="checkbox" name="simulated" /> Simulated Preview Only</label>
-                  <button type="submit" class="action-btn accent-btn">SAVE FIXTURE</button>
-                </div>
-              </form>
-            </details>
-          </div>
-
-          <!-- Audio & Network Column -->
+          <!-- Left Column: Physical Controllers + Mapped Fixtures -->
           <div class="rig-side-stack">
             <div class="surface-module">
               <div class="module-head">
-                <span class="module-title">AUDIO ENGINE</span>
-                <span class="hud-mono" id="audioSourceBadge">DEMO SYNTH</span>
+                <span class="module-title">QUINLED / eDMX CONTROLLERS (DDP · sACN · ART-NET)</span>
+                <span class="hud-mono" id="controllerCountBadge">3 BOARDS</span>
+              </div>
+              <div class="fixture-list" id="controllerList"></div>
+              <details class="add-fixture-drawer">
+                <summary>+ Add Physical Controller (Dig2Go / Dig-Next-2 / Dig-Quad / Dig-Octa / sACN / Art-Net)</summary>
+                <form id="formAddController" class="fixture-form">
+                  <div class="form-grid">
+                    <label><span>Name</span><input type="text" name="name" required placeholder="Stage Dig-Octa" class="text-input" /></label>
+                    <label><span>IP Address</span><input type="text" name="host" required placeholder="192.168.4.25" class="text-input hud-mono" /></label>
+                    <label>
+                      <span>Protocol</span>
+                      <select name="protocol" class="text-input">
+                        <option value="ddp">DDP v1 (UDP 4048 — Best for QuinLED)</option>
+                        <option value="sacn">sACN / E1.31 (UDP 5568)</option>
+                        <option value="artnet">Art-Net 4 (UDP 6454)</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Pixel Format</span>
+                      <select name="pixel_format" class="text-input">
+                        <option value="rgb">RGB (WS2812B / WS2815)</option>
+                        <option value="grb">GRB</option>
+                        <option value="rgbw">RGBW (SK6812 Smart White)</option>
+                        <option value="grbw">GRBW</option>
+                      </select>
+                    </label>
+                    <label><span>Total LEDs</span><input type="number" name="led_count" value="360" min="1" max="16384" class="text-input hud-mono" /></label>
+                    <label>
+                      <span>Hardware</span>
+                      <select name="hardware" class="text-input">
+                        <option value="dig-next-2">QuinLED Dig-Next-2 (2ch)</option>
+                        <option value="dig2go">QuinLED Dig2Go (USB-C)</option>
+                        <option value="dig-quad">QuinLED Dig-Quad (4ch)</option>
+                        <option value="dig-octa">QuinLED Dig-Octa (8ch)</option>
+                        <option value="custom">Custom WLED / eDMX</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="form-footer">
+                    <label class="checkbox-label"><input type="checkbox" name="simulated" /> Simulated Preview Only</label>
+                    <button type="submit" class="action-btn accent-btn">SAVE CONTROLLER</button>
+                  </div>
+                </form>
+              </details>
+            </div>
+
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">MAPPED STAGE PROPS &amp; WLED DISCOVERY</span>
+                <button class="action-btn accent-btn" id="btnDiscoverWled">AUTO-DISCOVER</button>
+              </div>
+
+              <div class="inline-form">
+                <input type="text" id="inputProbeIp" class="text-input hud-mono" placeholder="Probe WLED IP (e.g. 192.168.4.21)" aria-label="WLED IP address" />
+                <button class="action-btn" id="btnProbeWled">PROBE &amp; ADD</button>
+              </div>
+
+              <div class="fixture-list" id="fixtureList"></div>
+
+              <details class="add-fixture-drawer">
+                <summary>+ Add Manual Stage Prop / Matrix / Polyline</summary>
+                <form id="formAddFixture" class="fixture-form">
+                  <div class="form-grid">
+                    <label><span>Name</span><input type="text" name="name" required placeholder="LED Matrix Wall" class="text-input" /></label>
+                    <label><span>IP Address</span><input type="text" name="host" required placeholder="192.168.4.30" class="text-input hud-mono" /></label>
+                    <label><span>LED Count</span><input type="number" name="led_count" value="144" min="1" max="8192" class="text-input hud-mono" /></label>
+                    <label>
+                      <span>Hardware</span>
+                      <select name="hardware" class="text-input">
+                        <option value="dig2go">QuinLED Dig2Go (USB-C 5V)</option>
+                        <option value="dig-next-2">QuinLED Dig-Next-2 (5-48V)</option>
+                        <option value="dig-quad">QuinLED Dig-Quad</option>
+                        <option value="dig-octa">QuinLED Dig-Octa</option>
+                        <option value="custom">Custom ESP32 WLED</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Shape</span>
+                      <select name="shape" class="text-input">
+                        <option value="bar">Horizontal Bar</option>
+                        <option value="column">Vertical Wing / Column</option>
+                        <option value="arc">Overhead Arch</option>
+                        <option value="ring">Ring / Halo</option>
+                        <option value="matrix">2D Matrix (Serpentine)</option>
+                        <option value="polyline">Polyline</option>
+                        <option value="strip">Strip</option>
+                      </select>
+                    </label>
+                    <label>
+                      <span>Stage Role</span>
+                      <select name="role" class="text-input">
+                        <option value="center">Center</option>
+                        <option value="left">Left</option>
+                        <option value="right">Right</option>
+                        <option value="halo">Halo</option>
+                        <option value="overhead">Overhead</option>
+                        <option value="accent">Accent</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div class="form-footer">
+                    <label class="checkbox-label"><input type="checkbox" name="simulated" /> Simulated Preview Only</label>
+                    <button type="submit" class="action-btn accent-btn">SAVE PROP</button>
+                  </div>
+                </form>
+              </details>
+            </div>
+          </div>
+
+          <!-- Right Column: Audio DSP + AI Brain + Show Control -->
+          <div class="rig-side-stack">
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">PRO AUDIO DSP &amp; AI CONTEXT BRAIN</span>
+                <span class="hud-mono" id="audioSourceBadge">CLUB SYNTH</span>
               </div>
 
               <div class="segmented-row" role="group" aria-label="Audio input source">
                 <button class="seg-btn active" data-audio-src="demo" id="srcDemo">CLUB SYNTH</button>
-                <button class="seg-btn" data-audio-src="live" id="srcLive">SBC MIC / LINE</button>
+                <button class="seg-btn" data-audio-src="live" id="srcLive">USB MIC / LINE</button>
                 <button class="seg-btn" data-audio-src="browser" id="srcBrowser">PHONE MIC</button>
               </div>
 
               <div class="audio-subpanel" id="demoGroovePanel">
-                <span class="field-label">GROOVE STYLE</span>
+                <span class="field-label">GROOVE STYLE (6 MUSICAL PROFILES)</span>
                 <div class="groove-grid" id="demoGrooveGrid"></div>
               </div>
 
               <div class="audio-subpanel hidden" id="liveDevicePanel">
-                <span class="field-label">RADXA / PI AUDIO INPUT DEVICE</span>
+                <span class="field-label">RADXA ZERO 3W / PI USB AUDIO INPUT</span>
                 <select id="selectAudioDevice" class="text-input"></select>
                 <p class="empty-note" id="liveAudioNote"></p>
               </div>
@@ -330,12 +637,14 @@
                 <p class="empty-note" id="phoneMicNote">Streams live 32-band FFT from this device's mic to PRISM over WebSocket.</p>
               </div>
 
-              <!-- Live 4-Band Energy Meters -->
-              <div class="meters-grid">
+              <!-- Live 6-Channel Energy + HPSS Meters -->
+              <div class="meters-grid six-meters">
                 <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterSub"></div></div><span>SUB</span></div>
                 <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterBass"></div></div><span>BASS</span></div>
                 <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterMid"></div></div><span>MID</span></div>
                 <div class="meter-col"><div class="meter-track"><div class="meter-fill" id="meterHigh"></div></div><span>HIGH</span></div>
+                <div class="meter-col"><div class="meter-track"><div class="meter-fill meter-perc" id="meterPerc"></div></div><span>PERC</span></div>
+                <div class="meter-col"><div class="meter-track"><div class="meter-fill meter-harm" id="meterHarm"></div></div><span>HARM</span></div>
               </div>
 
               <div class="fader-stack compact-stack">
@@ -348,19 +657,71 @@
                   <input type="range" id="sliderNoise" class="tactile-slider" min="0" max="25" value="3" />
                 </label>
               </div>
+
+              <div class="sub-section">
+                <div class="sub-head">
+                  <span>REAL-TIME MUSIC AI SETTINGS</span>
+                  <span class="hud-mono" id="aiInferenceMs">0.0 ms</span>
+                </div>
+                <div class="toggle-grid">
+                  <label class="checkbox-label"><input type="checkbox" id="chkPerBandAgc" checked /> Per-Band Mel AGC</label>
+                  <label class="checkbox-label"><input type="checkbox" id="chkHpss" checked /> Real-Time HPSS</label>
+                  <label class="checkbox-label"><input type="checkbox" id="chkVibeSteer" checked /> AI Vibe Layer Steering</label>
+                  <label class="checkbox-label"><input type="checkbox" id="chkKeyHue" /> Chroma Key Hue Shift</label>
+                </div>
+              </div>
             </div>
 
             <div class="surface-module">
               <div class="module-head">
-                <span class="module-title">MOBILE AP &amp; TOUCHOSC</span>
+                <span class="module-title">PRO SHOW CONTROL (LINK · MIDI · DMX-IN · OSC)</span>
                 <span class="conn-badge" id="oscBadge">UDP 8000</span>
               </div>
               <dl class="kv-list">
+                <div><dt>Ableton / Pro DJ Link</dt><dd class="hud-mono" id="infoLink">Standby (:17000)</dd></div>
+                <div><dt>USB MIDI Controller</dt><dd class="hud-mono" id="infoMidi">No MIDI Device</dd></div>
+                <div><dt>DMX / sACN Console In</dt><dd class="hud-mono" id="infoDmxIn">Off (Uni 99)</dd></div>
+                <div><dt>Last OSC</dt><dd class="hud-mono" id="infoLastOsc">—</dd></div>
                 <div><dt>Hotspot SSID</dt><dd class="hud-mono" id="infoSsid">PRISM-VJ</dd></div>
                 <div><dt>Gateway IP</dt><dd class="hud-mono" id="infoGateway">192.168.4.1</dd></div>
-                <div><dt>OSC Endpoint</dt><dd class="hud-mono" id="infoOsc">udp://0.0.0.0:8000</dd></div>
-                <div><dt>Last OSC</dt><dd class="hud-mono" id="infoLastOsc">—</dd></div>
               </dl>
+              <div class="action-row" style="margin-top:10px;margin-bottom:0;">
+                <button class="mini-btn" id="btnToggleDmxIn">TOGGLE DMX-IN (sACN U99)</button>
+                <button class="mini-btn" id="btnRescanShowCtrl">REFRESH CONTROL</button>
+              </div>
+            </div>
+
+            <!-- Universal AI OSC-Out Bridge -->
+            <div class="surface-module">
+              <div class="module-head">
+                <span class="module-title">UNIVERSAL AI OSC-OUT BRIDGE</span>
+                <span class="conn-badge" id="oscOutBadge">OFF</span>
+              </div>
+              <p class="empty-note" style="margin-top:0;margin-bottom:8px;">
+                Stream real-time Genre, Vibe, Valence/Arousal, 8 Instruments, HPSS &amp; Beat/Drop events to Resolume, TouchDesigner, QLC+, or ENTTEC ELM.
+              </p>
+              <div class="form-grid">
+                <label><span>Target Host / IP</span><input type="text" id="inputOscOutHost" class="text-input hud-mono" value="127.0.0.1" /></label>
+                <label><span>UDP Port</span><input type="number" id="inputOscOutPort" class="text-input hud-mono" value="9000" min="1024" max="65535" /></label>
+                <label>
+                  <span>Target Profile</span>
+                  <select id="selectOscOutProfile" class="text-input">
+                    <option value="universal">Universal (/prism/ai/* &amp; /prism/audio/*)</option>
+                    <option value="resolume">Resolume Arena (+ /prism/ai/*)</option>
+                    <option value="qlcplus">QLC+ Virtual Console (+ /prism/ai/*)</option>
+                    <option value="elm">ENTTEC ELM (+ /prism/ai/*)</option>
+                  </select>
+                </label>
+                <label><span>Rate (Hz)</span><input type="number" id="inputOscOutRate" class="text-input hud-mono" value="30" min="1" max="60" /></label>
+              </div>
+              <div class="form-footer">
+                <label class="checkbox-label"><input type="checkbox" id="chkOscOutEnabled" /> Enable Live OSC-Out</label>
+                <div style="display:flex;gap:6px;">
+                  <button class="mini-btn" id="btnTestOscOut">TEST PULSE</button>
+                  <button class="action-btn accent-btn" id="btnSaveOscOut">APPLY</button>
+                </div>
+              </div>
+              <div class="hud-mono empty-note" id="oscOutCatalog" style="font-size:10px;word-break:break-word;"></div>
             </div>
           </div>
         </div>
@@ -370,19 +731,23 @@
     <!-- Toast feedback bar -->
     <div class="toast-banner" id="toastBanner" role="status" aria-live="polite"></div>
 
-    <!-- Bottom Mobile Navigation Bar -->
-    <nav class="bottom-nav" aria-label="Console sections">
+    <!-- Bottom Mobile/Desktop Navigation Bar -->
+    <nav class="bottom-nav four-tabs" aria-label="Console sections">
       <button class="nav-btn active" data-nav="perform" id="navPerform">
         <span class="nav-dot"></span>
         <span>PERFORM</span>
       </button>
+      <button class="nav-btn" data-nav="elm" id="navElm">
+        <span class="nav-dot"></span>
+        <span>ELM STAGE</span>
+      </button>
       <button class="nav-btn" data-nav="scenes" id="navScenes">
         <span class="nav-dot"></span>
-        <span>SCENES &amp; LEDFX</span>
+        <span>SCENES</span>
       </button>
       <button class="nav-btn" data-nav="rig" id="navRig">
         <span class="nav-dot"></span>
-        <span>RIG &amp; AUDIO</span>
+        <span>RIG &amp; AI</span>
       </button>
     </nav>
   </div>

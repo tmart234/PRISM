@@ -8,8 +8,9 @@ build/
 .venv/
 venv/
 
-# Runtime / Local user rig config (keep rig.example.yaml tracked)
+# Runtime / Local user rig config & downloaded AI weights (keep rig.example.yaml tracked)
 config/rig.yaml
+models/
 *.log
 
 # Tests & editors

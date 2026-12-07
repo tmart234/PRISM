@@ -1,3 +1,3 @@
-"""PRISM VJ — Mobile IP-Streaming WLED + LedFx Visual Engine."""
+"""PRISM VJ v3 — Open-Source ELM Pixel Mapper & Real-Time AI Music-Context Lighting Engine."""
 
-__version__ = "2.0.0"
+__version__ = "3.0.0"

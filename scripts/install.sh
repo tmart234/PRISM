@@ -17,10 +17,12 @@ if [ "${EUID}" -eq 0 ]; then
 fi
 
 INSTALL_LEDFX=true
+INSTALL_AI=false
 for arg in "$@"; do
   case "$arg" in
     --no-ledfx) INSTALL_LEDFX=false ;;
-    *) echo "Unknown flag: $arg"; exit 1 ;;
+    --with-ai) INSTALL_AI=true ;;
+    *) echo "Unknown flag: $arg (supported: --no-ledfx, --with-ai)"; exit 1 ;;
   esac
 done
 
@@ -28,11 +30,12 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 BOARD_MODEL="$(tr -d '\0' < /proc/device-tree/model 2>/dev/null || uname -m)"
 
-echo "=== PRISM VJ Installer ==="
+echo "=== PRISM VJ v3 (ELM + AI) Installer ==="
 echo "Board:       ${BOARD_MODEL}"
 echo "Install dir: ${REPO_DIR}"
 echo "User:        ${USER}"
 echo "LedFx:       ${INSTALL_LEDFX}"
+echo "Audio AI:    ${INSTALL_AI}"
 echo ""
 
 echo "--> Installing system audio, networking, and build dependencies..."
@@ -50,8 +53,16 @@ echo "--> Creating Python virtual environment at ${REPO_DIR}/.venv..."
 python3 -m venv "${REPO_DIR}/.venv"
 "${REPO_DIR}/.venv/bin/pip" install --upgrade pip wheel setuptools
 
-echo "--> Installing PRISM VJ (with audio, mDNS, and OSC extras)..."
+echo "--> Installing PRISM VJ v3 (with audio, mDNS, OSC, and media extras)..."
 "${REPO_DIR}/.venv/bin/pip" install -e "${REPO_DIR}[all]"
+
+if [ "${INSTALL_AI}" = true ]; then
+  echo "--> Installing ONNX Runtime & downloading Essentia discogs-effnet Audio AI models..."
+  "${REPO_DIR}/.venv/bin/pip" install -e "${REPO_DIR}[ai]" || {
+    echo "WARNING: onnxruntime install failed on this architecture; DSP MIR fallback remains active."
+  }
+  "${REPO_DIR}/.venv/bin/python" "${REPO_DIR}/scripts/setup_audio_ai.py" || true
+fi
 
 if [ "${INSTALL_LEDFX}" = true ]; then
   echo "--> Installing LedFx 2.x into the same virtual environment..."

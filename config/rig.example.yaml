@@ -1,16 +1,16 @@
-# PRISM VJ — Mobile IP-Streaming Lighting Rig Configuration
+# PRISM VJ v3 — Open-Source ELM Pixel Mapper & Real-Time AI VJ Rig Configuration
 # Copy to config/rig.yaml (auto-created on first run) to customize your physical rig.
-# Designed for Radxa Zero 3W / Raspberry Pi 5 talking to WLED devices over 2.4 GHz Wi-Fi / LAN via DDP (UDP 4048).
+# Optimized for Radxa Zero 3W (4 GB, RK3566 NPU) & Raspberry Pi 5 driving QuinLED/WLED via DDP, sACN, or Art-Net 4.
 
-name: "PRISM Mobile Rig"
+name: "PRISM ELM + AI VJ Rig"
 host: "0.0.0.0"
 port: 8080
 target_fps: 60
 
 # Engine mode:
-#   "native" — PRISM generative multi-fixture engine streams DDP (UDP 4048) directly to WLED nodes
-#   "ledfx"  — PRISM orchestrates LedFx via REST API (LedFx owns DDP streaming to WLED)
-#   "hybrid" — PRISM drives LedFx scenes/oneshots while mirroring live preview & custom cues
+#   "native" — PRISM ELM compositor streams DDP / sACN / Art-Net directly to controllers
+#   "ledfx"  — PRISM orchestrates LedFx via REST API (LedFx owns DDP streaming)
+#   "hybrid" — PRISM drives LedFx scenes/oneshots while mirroring live ELM preview & cues
 engine_mode: "native"
 
 ledfx:
@@ -20,7 +20,7 @@ ledfx:
   auto_push_scene_pack: false
 
 audio:
-  # "demo" (built-in club groove synth), "live" (USB mic / line-in via sounddevice), "browser" (phone mic over WS)
+  # "demo" (6-style club synth), "live" (USB line-in / mic via sounddevice), "browser" (phone mic WS)
   source: "demo"
   device_index: null
   demo_preset: "deep_techno"
@@ -28,6 +28,33 @@ audio:
   gain: 1.0
   noise_floor: 0.03
   bpm_override: null
+  per_band_agc: true
+  hpss_enabled: true
+
+audio_ai:
+  # Pluggable Tier-2 Music Context AI (auto -> RK3566 RKNN NPU -> ONNX discogs-effnet -> DSP MIR heuristic)
+  enabled: true
+  backend: "auto"
+  models_dir: "models/audio_ai"
+  hop_seconds: 0.45
+  window_seconds: 2.5
+  smoothing: 0.35
+  vibe_steering: true
+  key_hue_shift: false
+
+show_control:
+  # Ableton Link / Pioneer Pro DJ Link via Carabiner (TCP 17000)
+  link_enabled: true
+  link_carabiner_host: "127.0.0.1"
+  link_carabiner_port: 17000
+  # USB MIDI controller (Akai APC Mini / Launchpad / CC faders)
+  midi_enabled: true
+  midi_port: null
+  # Remote lighting desk control via sACN / Art-Net DMX-In (12-ch PRISM personality)
+  dmx_in_enabled: false
+  dmx_in_protocol: "sacn"
+  dmx_in_universe: 99
+  dmx_in_start_channel: 1
 
 osc:
   enabled: true
@@ -39,89 +66,174 @@ hotspot:
   gateway_ip: "192.168.4.1"
   channel: 6
 
-# Set `simulated: false` and update `host` to each WLED controller's real IP (or use Auto-Discover in the phone UI).
+# Physical QuinLED / WLED / eDMX Controllers
+# Multiple mapped props below can patch onto pixel offsets of one multi-output Dig-Next-2 / Dig-Quad / Dig-Octa!
+controllers:
+  - id: "ctrl-booth-dig2go"
+    name: "Booth Dig2Go"
+    host: "192.168.4.21"
+    port: 4048
+    protocol: "ddp"
+    hardware: "dig2go"
+    led_count: 144
+    pixel_format: "rgb"
+    color_balance: [1.0, 1.0, 1.0]
+    suppress_duplicates: true
+    enabled: true
+    simulated: true
+
+  - id: "ctrl-wings-dignext2"
+    name: "Wings Dig-Next-2 (2ch)"
+    host: "192.168.4.22"
+    port: 4048
+    protocol: "ddp"
+    hardware: "dig-next-2"
+    led_count: 360
+    pixel_format: "rgb"
+    color_balance: [1.0, 1.0, 1.0]
+    suppress_duplicates: true
+    enabled: true
+    simulated: true
+
+  - id: "ctrl-crown-dig2go"
+    name: "Crown & Arch Dig-Next-2"
+    host: "192.168.4.24"
+    port: 4048
+    protocol: "ddp"
+    hardware: "dig-next-2"
+    led_count: 264
+    pixel_format: "rgb"
+    color_balance: [1.0, 1.0, 1.0]
+    suppress_duplicates: true
+    enabled: true
+    simulated: true
+
+# Spatially Mapped 2D/3D Props (ELM Stage Layout)
 fixtures:
   - id: "booth-dig2go"
     name: "DJ Booth Bar"
     host: "192.168.4.21"
-    port: 4048
+    controller_id: "ctrl-booth-dig2go"
+    start_pixel: 0
     led_count: 144
     hardware: "dig2go"
     shape: "bar"
     role: "center"
+    zones: ["center", "booth", "bass"]
     x: 0.0
     y: -0.44
+    z: 0.18
     angle: 0.0
     length: 0.96
     reverse: false
-    ddp_destination_id: 1
     enabled: true
     simulated: true
 
   - id: "wing-left-dignext2"
     name: "Left Wing"
     host: "192.168.4.22"
-    port: 4048
+    controller_id: "ctrl-wings-dignext2"
+    start_pixel: 0
     led_count: 180
     hardware: "dig-next-2"
     shape: "column"
     role: "left"
+    zones: ["left", "wings"]
     x: -0.78
     y: 0.02
+    z: -0.08
     angle: 78.0
     length: 0.96
     reverse: false
-    ddp_destination_id: 1
     enabled: true
     simulated: true
 
   - id: "wing-right-dignext2"
     name: "Right Wing"
-    host: "192.168.4.23"
-    port: 4048
+    host: "192.168.4.22"
+    controller_id: "ctrl-wings-dignext2"
+    start_pixel: 180
     led_count: 180
     hardware: "dig-next-2"
     shape: "column"
     role: "right"
+    zones: ["right", "wings"]
     x: 0.78
     y: 0.02
+    z: -0.08
     angle: -78.0
     length: 0.96
     reverse: true
-    ddp_destination_id: 1
     enabled: true
     simulated: true
 
   - id: "crown-halo"
     name: "Center Halo"
     host: "192.168.4.24"
-    port: 4048
+    controller_id: "ctrl-crown-dig2go"
+    start_pixel: 0
     led_count: 120
-    hardware: "custom"
+    hardware: "dig-next-2"
     shape: "ring"
     role: "halo"
+    zones: ["halo", "vocals"]
     x: 0.0
     y: 0.08
+    z: -0.22
     angle: 0.0
     length: 0.42
     reverse: false
-    ddp_destination_id: 1
     enabled: true
     simulated: true
 
   - id: "arch-dig2go"
     name: "Upper Arch"
-    host: "192.168.4.25"
-    port: 4048
+    host: "192.168.4.24"
+    controller_id: "ctrl-crown-dig2go"
+    start_pixel: 120
     led_count: 144
-    hardware: "dig2go"
+    hardware: "dig-next-2"
     shape: "arc"
     role: "overhead"
+    zones: ["overhead"]
     x: 0.0
     y: 0.56
+    z: 0.10
     angle: 0.0
     length: 1.06
     reverse: false
-    ddp_destination_id: 1
     enabled: true
     simulated: true
+
+# Multi-Layer ELM Compositor Stack
+layers:
+  - id: "layer-base"
+    name: "Base Stage Field"
+    source_type: "program"
+    program: "abyssal_aurora"
+    zones: ["all"]
+    blend_mode: "normal"
+    opacity: 1.0
+    enabled: true
+    audio_stem: "full"
+
+  - id: "layer-harmonic"
+    name: "Vocal & Harmonic Halo"
+    source_type: "program"
+    program: "solar_corona"
+    palette: "biolume"
+    zones: ["halo", "center"]
+    blend_mode: "screen"
+    opacity: 0.0
+    enabled: true
+    audio_stem: "vocals"
+
+  - id: "layer-percussive"
+    name: "Percussive Wing Accents"
+    source_type: "canvas"
+    canvas_shader: "shader_laser_fans"
+    zones: ["wings", "overhead"]
+    blend_mode: "add"
+    opacity: 0.0
+    enabled: true
+    audio_stem: "percussive"

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "prism-vj"
-version = "2.0.0"
-description = "Mobile IP-streaming VJ lighting console for Radxa Zero 3W / Pi 5, WLED (Dig2Go, Dig-Next-2, custom), and LedFx"
+version = "3.0.0"
+description = "Open-source ELM pixel mapper & real-time AI music-context VJ console for Radxa Zero 3W (RK3566 NPU), Raspberry Pi 5, QuinLED/WLED, sACN, Art-Net 4, and LedFx"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -21,12 +21,22 @@ dependencies = [
 [project.optional-dependencies]
 audio = ["sounddevice>=0.4.7"]
 network = ["zeroconf>=0.132.0", "python-osc>=1.8.3"]
+ai = ["onnxruntime>=1.18.0"]
+media = ["pillow>=10.0.0"]
+midi = ["mido>=1.3.0", "python-rtmidi>=1.5.0"]
+xlights = ["zstandard>=0.22.0"]
 ledfx = ["ledfx>=2.0.100"]
-all = ["sounddevice>=0.4.7", "zeroconf>=0.132.0", "python-osc>=1.8.3"]
-dev = ["pytest>=8.0.0"]
+all = [
+    "sounddevice>=0.4.7",
+    "zeroconf>=0.132.0",
+    "python-osc>=1.8.3",
+    "pillow>=10.0.0",
+]
+dev = ["pytest>=8.0.0", "pillow>=10.0.0"]
 
 [project.scripts]
 prism-vj = "prism_vj.__main__:main"
+prism-push = "prism_vj.mac_push:main"
 
 [tool.setuptools.packages.find]
 include = ["prism_vj*"]
